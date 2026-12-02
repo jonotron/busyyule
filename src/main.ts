@@ -1,27 +1,22 @@
 import { device } from "@shared/device";
+import { added, freeSlot, logCount, MAX_LOGS, settled, type Stack } from "./hearth.ts";
+import { HIDDEN_XPM, incomingLog, STEPS } from "./incoming.ts";
 import { APP, Screen } from "./screen.ts";
-import { canAddLog, formatRemaining, logTime, logsLeft, MAX_LOGS, stageFor, type Stage } from "./session.ts";
+import { fireSection, settleSection } from "./sections.ts";
+import { canAddLog, cool, fuelLeft, levelFor, pileFor, STOKE } from "./session.ts";
 
 const MINUTE = 60_000;
 const DEFAULT_MINUTES = 25;
 const TICK_MS = 1000;
 
-const METER_FULL = 12;
-const METER_IDLE_MS = 700;
-const METER_DECAY_MS = 150;
-const METER_X = 43;
-const METER_WIDTH = 27;
+const SLIDE_IDLE_MS = 500;
+const SLIDE_BACK_MS = 120;
+const BLOCKED_STEPS = 2;
 
 const FIRE = "animations/fire.anim";
-const TIME_X = 56;
-const TIME_Y = 7;
-
-const WARM = "#FFD08AFF";
-const DIM = "#FFD08A80";
-const EMBER = "#FF8A10FF";
-const GREY = "#80706AFF";
-const TRACK = "#3A2418FF";
-const HIDDEN = "#00000000";
+const PAUSED_OPACITY = 45;
+const LIT_HEAT = 1;
+const RESUMED_HEAT = 0.6;
 
 type Mode = "ready" | "burning" | "paused" | "out";
 
@@ -35,206 +30,178 @@ async function loadMinutes(): Promise<number> {
   }
 }
 
-async function deviceClockOffset(): Promise<number> {
-  try {
-    const before = Date.now();
-    const { timestamp } = await device.TimeGet();
-    const after = Date.now();
-    const deviceMs = Date.parse(timestamp);
-    return Number.isNaN(deviceMs) ? 0 : deviceMs + 500 - (before + after) / 2;
-  } catch {
-    return 0;
-  }
-}
-
 function main(): void {
   const screen = new Screen();
 
   let length = DEFAULT_MINUTES * MINUTE;
   let remaining = length;
   let endsAt = 0;
-  let clockOffset = 0;
   let mode: Mode = "ready";
-  let stage: Stage = "burn-3";
+  let stack: Stack = "3";
 
-  let meter = 0;
-  let lastTurn = 0;
+  let heat = 0;
+  let cooledAt = 0;
+  let shown = "";
+
+  let step = 0;
+  let turnedAt = 0;
   let tick: ReturnType<typeof setInterval> | undefined;
-  let decay: ReturnType<typeof setInterval> | undefined;
+  let slide: ReturnType<typeof setInterval> | undefined;
 
-  const fire = (section: string, loop: boolean, queued = false) => ({
+  const left = () => (mode === "burning" ? Math.max(0, endsAt - Date.now()) : remaining);
+  const fuel = () => fuelLeft(left(), length);
+
+  const fire = (section: string, loop = true, queued = false, opacity = 100) => ({
     id: "fire",
     type: "animation" as const,
     path: FIRE,
     section,
     loop,
     await_previous_end: queued,
+    opacity,
     x: 0,
     y: 0,
   });
 
-  const clock = (text: string, color: string) => ({
-    id: "clock",
-    type: "text" as const,
-    text,
-    font: "small" as const,
-    color,
-    x: TIME_X,
-    y: TIME_Y,
-    align: "center" as const,
+  const incoming = (data: string, x = 0, y = 0) => ({
+    id: "incoming",
+    type: "xpmbitmap" as const,
+    data,
+    x,
+    y,
+    z_index: 5,
   });
 
-  const countdown = (visible: boolean) => ({
-    id: "countdown",
-    type: "countdown" as const,
-    timestamp: String(Math.round((endsAt + clockOffset) / 1000)),
-    direction: "time_left" as const,
-    show_hours: "when_non_zero" as const,
-    color: visible ? WARM : HIDDEN,
-    x: TIME_X,
-    y: TIME_Y,
-    align: "center" as const,
-  });
-
-  const bar = () => {
-    const full = meter >= METER_FULL;
-    const width = Math.max(1, Math.round((meter / METER_FULL) * METER_WIDTH));
-    const color = meter === 0 ? HIDDEN : full && !canAddLog(remaining, length) ? GREY : EMBER;
-    return {
-      id: "meter",
-      type: "rectangle" as const,
-      z_index: 2,
-      x: METER_X,
-      y: 13,
-      width,
-      height: 2,
-      border_width: 0,
-      fill: "solid" as const,
-      fill_colors: [color],
-    };
-  };
-
-  const track = (visible: boolean) => ({
-    id: "track",
-    type: "rectangle" as const,
-    z_index: 1,
-    x: METER_X,
-    y: 13,
-    width: METER_WIDTH,
-    height: 2,
-    border_width: 0,
-    fill: "solid" as const,
-    fill_colors: [visible ? TRACK : HIDDEN],
-  });
-
-  const showText = (text: string, color: string) => [clock(text, color), countdown(false)];
-  const showCountdown = () => [clock("00:00", HIDDEN), countdown(true)];
-
-  const left = () => (mode === "burning" ? Math.max(0, endsAt - Date.now()) : remaining);
-
-  function startTick() {
-    if (tick === undefined) tick = setInterval(onTick, TICK_MS);
+  function burningSection(level = levelFor(heat)) {
+    return fireSection(stack, pileFor(fuel()).size, level);
   }
 
-  function stopTick() {
+  function showFire(queued = false) {
+    const section = burningSection();
+    if (section === shown) return;
+    shown = section;
+    screen.draw([fire(section, true, queued)]);
+  }
+
+  function stopTimers() {
     if (tick !== undefined) clearInterval(tick);
+    if (slide !== undefined) clearInterval(slide);
     tick = undefined;
+    slide = undefined;
   }
 
-  function stopDecay() {
-    if (decay !== undefined) clearInterval(decay);
-    decay = undefined;
+  function hideIncoming() {
+    step = 0;
+    if (slide !== undefined) clearInterval(slide);
+    slide = undefined;
+    screen.draw([incoming(HIDDEN_XPM)]);
   }
 
   function ready() {
     mode = "ready";
+    stack = "3";
     remaining = length;
-    meter = 0;
-    stopTick();
-    stopDecay();
-    screen.draw([fire(`rest-${MAX_LOGS}`, true), ...showText(formatRemaining(length), DIM), track(false), bar()]);
+    shown = "laid";
+    stopTimers();
+    screen.draw([fire("laid"), incoming(HIDDEN_XPM)]);
   }
 
-  function burn() {
+  function burn(startHeat: number) {
     mode = "burning";
     endsAt = Date.now() + remaining;
-    stage = stageFor(remaining, length);
-    const logs = logsLeft(remaining, length);
-    screen.draw([fire(`flare-${logs}`, false), ...showCountdown(), track(true), bar()], { seal: true });
-    screen.draw([fire(stage, true, true)]);
-    startTick();
+    heat = Math.max(heat, startHeat);
+    cooledAt = Date.now();
+    showFire();
+    if (tick === undefined) tick = setInterval(onTick, TICK_MS);
   }
 
   function pause() {
     remaining = left();
     mode = "paused";
-    stopTick();
-    screen.draw([fire(`rest-${logsLeft(remaining, length)}`, true), ...showText(formatRemaining(remaining), DIM)]);
+    stopTimers();
+    step = 0;
+    shown = "paused";
+    screen.draw([fire(burningSection(0), true, false, PAUSED_OPACITY), incoming(HIDDEN_XPM)]);
   }
 
   function burnOut() {
     mode = "out";
     remaining = 0;
-    meter = 0;
-    stopTick();
-    stopDecay();
-    screen.draw([fire("out", false), ...showText("done", WARM), track(false), bar()], { seal: true });
-    screen.draw([fire("dark", true, true)]);
+    heat = 0;
+    shown = "ash";
+    stopTimers();
+    step = 0;
+    screen.draw([fire("out", false), incoming(HIDDEN_XPM)], { seal: true });
+    screen.draw([fire("ash", true, true)]);
     device.AudioPlay({ application_name: APP, path: "sounds/done.snd" }).catch(() => undefined);
   }
 
   function onTick() {
-    const now = left();
-    if (now <= 0) {
+    const now = Date.now();
+    heat = cool(heat, (now - cooledAt) / 1000);
+    cooledAt = now;
+    if (left() <= 0) {
       burnOut();
       return;
     }
-    const next = stageFor(now, length);
-    if (next !== stage) {
-      stage = next;
-      screen.draw([fire(stage, true, true)]);
+    if (pileFor(fuel()).logs < logCount(stack)) {
+      screen.draw([fire(settleSection(stack), false)], { seal: true });
+      stack = settled(stack);
+      shown = "";
     }
+    showFire(true);
   }
 
-  function addLog() {
-    meter = 0;
-    endsAt += logTime(length);
-    remaining = left();
-    stage = stageFor(remaining, length);
-    screen.draw([fire(`add-${logsLeft(remaining, length)}`, false), countdown(true), bar()], { seal: true });
-    screen.draw([fire(stage, true, true)]);
+  function stoke() {
+    heat = Math.min(1, heat + STOKE);
+    showFire();
   }
 
-  function onDecay() {
-    if (Date.now() - lastTurn < METER_IDLE_MS) return;
-    meter -= 1;
-    if (meter <= 0) {
-      meter = 0;
-      stopDecay();
-    }
-    screen.draw([bar()]);
+  function drawIncoming() {
+    const slot = logCount(stack) >= MAX_LOGS ? MAX_LOGS - 1 : freeSlot(stack);
+    const log = step > 0 ? incomingLog(slot, step) : null;
+    screen.draw([log ? incoming(log.data, log.x, log.y) : incoming(HIDDEN_XPM)]);
   }
 
-  function onTurn() {
-    if (mode !== "burning") return;
-    lastTurn = Date.now();
-    meter = Math.min(METER_FULL, meter + 1);
-    if (meter >= METER_FULL && canAddLog(left(), length)) {
-      addLog();
+  function land() {
+    hideIncoming();
+    endsAt += length / MAX_LOGS;
+    stack = added(stack);
+    heat = Math.min(1, heat + STOKE * 4);
+    shown = "";
+    showFire();
+  }
+
+  function onSlide() {
+    if (Date.now() - turnedAt < SLIDE_IDLE_MS) return;
+    step -= 1;
+    if (step <= 0) {
+      hideIncoming();
       return;
     }
-    screen.draw([bar()]);
-    if (decay === undefined) decay = setInterval(onDecay, METER_DECAY_MS);
+    drawIncoming();
+  }
+
+  function feed() {
+    turnedAt = Date.now();
+    const limit = canAddLog(fuel()) ? STEPS : BLOCKED_STEPS;
+    step = Math.min(limit, step + 1);
+    if (step >= STEPS) {
+      land();
+      return;
+    }
+    drawIncoming();
+    if (slide === undefined) slide = setInterval(onSlide, SLIDE_BACK_MS);
   }
 
   function onStart() {
     if (mode === "burning") pause();
-    else if (mode === "out") ready();
-    else burn();
+    else if (mode === "paused") burn(RESUMED_HEAT);
+    else if (mode === "ready") burn(LIT_HEAT);
+    else ready();
   }
 
   async function start() {
-    clockOffset = await deviceClockOffset();
     length = (await loadMinutes()) * MINUTE;
     if (mode === "ready") ready();
   }
@@ -243,15 +210,16 @@ function main(): void {
   const unbind = listen("input", (event) => {
     if (stopped) return;
     if (event.key === "encoder") {
-      onTurn();
+      if (mode !== "burning") return;
+      if (event.delta < 0) stoke();
+      else feed();
       return;
     }
     if (event.action !== "short") return;
     if (event.key === "start") onStart();
     if (event.key === "back") {
       stopped = true;
-      stopTick();
-      stopDecay();
+      stopTimers();
       screen.close();
       setTimeout(unbind, 0);
     }

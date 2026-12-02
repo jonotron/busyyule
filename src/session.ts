@@ -1,29 +1,33 @@
-export const MAX_LOGS = 3;
+import { LOG_SIZES, MAX_LOGS } from "./hearth.ts";
+import { LEVELS } from "./sections.ts";
 
-export type Stage = "burn-1" | "burn-2" | "burn-3" | "embers" | "out";
-
-export function logTime(length: number) {
-  return length / MAX_LOGS;
+export interface Pile {
+  logs: number;
+  size: number;
 }
 
-export function logsLeft(remaining: number, length: number) {
-  return Math.max(1, Math.min(MAX_LOGS, Math.ceil(remaining / logTime(length))));
+export const STOKE = 0.07;
+export const COOLING_PER_SECOND = 0.012;
+
+export function fuelLeft(remaining: number, length: number) {
+  return (remaining / length) * MAX_LOGS;
 }
 
-export function stageFor(remaining: number, length: number): Stage {
-  if (remaining <= 0) return "out";
-  if (remaining < logTime(length) / 3) return "embers";
-  return `burn-${logsLeft(remaining, length)}` as Stage;
+export function pileFor(fuel: number): Pile {
+  const logs = Math.max(1, Math.min(MAX_LOGS, Math.ceil(fuel)));
+  const burning = fuel - (logs - 1);
+  const size = Math.max(1, Math.min(LOG_SIZES, Math.ceil(burning * LOG_SIZES)));
+  return { logs, size };
 }
 
-export function canAddLog(remaining: number, length: number) {
-  return remaining > 0 && remaining <= length - logTime(length);
+export function canAddLog(fuel: number) {
+  return fuel > 0 && fuel <= MAX_LOGS - 1;
 }
 
-export function formatRemaining(ms: number) {
-  const total = Math.max(0, Math.ceil(ms / 1000));
-  const minutes = Math.floor(total / 60);
-  const seconds = total % 60;
-  const pad = (n: number) => (n < 10 ? `0${n}` : String(n));
-  return `${pad(minutes)}:${pad(seconds)}`;
+export function levelFor(heat: number) {
+  return Math.max(0, Math.min(LEVELS - 1, Math.floor(heat * LEVELS)));
+}
+
+export function cool(heat: number, seconds: number) {
+  return Math.max(0, heat - COOLING_PER_SECOND * seconds);
 }
