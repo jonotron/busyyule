@@ -1,16 +1,17 @@
 # Yule Log
 
-A focus timer for the BUSY Bar that looks like a little fireplace. Light the fire and get to work. When the last log has burned down, the session is over.
+A focus timer for the BUSY Bar with no numbers on it, just a little fireplace. Light the fire and get to work. The logs burn down as the session goes, and when the last one is ash, you're done.
 
 ![Yule Log running on the BUSY Bar emulator](docs/demo.gif)
 
-The demo above is a one-minute session so it fits in a GIF.
+The demo above is a one-minute session so it fits in a GIF, and the cooling is sped up in the middle part.
 
 ## How it works
 
-- **Start/Pause** lights the fire and starts the session. The fire flares up when you stoke it. Press it again to bank the fire to a glow while you take a break.
-- **Turn the wheel** to build up the bar under the timer. Fill it and a fresh log drops onto the fire, which buys you another third of a session. Stop short and the bar slowly falls back.
-- The fire starts with three logs, and each one burns for a third of the session. You can't stack more than three logs, so the most time on the fire is one full session.
+- **Start/Pause** lights the fire. Press it again to bank the fire while you take a break, and once more to carry on.
+- **Turn the wheel left** to stoke. Every click livens the flames a little. Leave the fire alone and it slowly settles down to a low glow, though it won't go out while there's wood left. Stoking is just for the look and feel. It doesn't change how long the session lasts.
+- **Turn the wheel right** to feed a new log. Each click pushes it a little further onto the fire. Stop turning and it slides back off. Push it all the way and it lands on the stack and catches, which adds a third of a session.
+- The fire starts with three logs, one on the bottom and two leaning on it, and each burns for a third of the session. The bottom log chars and shrinks, then the next one falls into its place. There's only room for three, so a log you try to add to a full fire bounces back.
 - When the fire goes out you hear a soft chime. Press Start to lay a new fire.
 - **Back** leaves the app.
 
@@ -27,7 +28,7 @@ npm run app:run
 
 ## The fire
 
-Nothing here is drawn by hand. `tools/fire.ts` draws the logs and the flames with a bit of looping noise and writes them straight into BUSY's `.anim` format, one named section per fire state (`burn-3`, `rest-2`, `flare-1`, `add-3`, `embers`, `out` and so on). The app only asks the bar to switch sections when something changes, so the flames run at 10 fps on the device without the app sending a request for every frame. The time is a countdown element, which the bar also updates itself.
+Nothing here is drawn by hand. `tools/fire.ts` draws the logs and the flames with a bit of looping noise and writes them straight into BUSY's `.anim` format, one named section per state of the fire: how many logs are on it, how far the bottom one has burned and how hot it is, plus a few one-off moments like a log settling or the fire going out. The app only asks the bar to switch sections when one of those changes, so the flames run at 10 fps on the device without a request for every frame. The log you feed in with the wheel is the only thing drawn per click, as a small bitmap on top. `src/hearth.ts` holds the log shapes, and both the generator and the app use it, so the log you push in matches the ones already on the fire.
 
 `tools/chime.ts` makes the end-of-session sound as raw PCM, which is what `.snd` files are, and `tools/icons.ts` makes the two app icons.
 
