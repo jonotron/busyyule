@@ -16,7 +16,7 @@ The demo above burns each log in about 25 seconds so it fits in a GIF.
 - When the fire goes out you hear a soft chime. Press Start to lay a new fire.
 - **Back** leaves the app.
 
-The log burn time (5, 10, 15, 20 or 30 minutes) is in the app settings on the bar or in the web interface.
+The log burn time (1, 5, 10, 15, 20 or 30 minutes) is in the app settings on the bar or in the web interface.
 
 ## Building
 
