@@ -1,11 +1,13 @@
-import type { Stack } from "./hearth.ts";
-
 export const LEVELS = 4;
 
-export function fireSection(stack: Stack, size: number, level: number) {
-  return `fire-${stack}-${size}-${level}`;
+export function fireSection(logs: number, size: number, level: number) {
+  return `fire-${logs}-${size}-${level}`;
 }
 
-export function settleSection(from: Stack) {
-  return `settle-${from}`;
+export function catchSection(logs: number, size: number) {
+  return `catch-${logs}-${size}`;
+}
+
+export function settleSection(logs: number) {
+  return `settle-${logs}`;
 }

@@ -2,9 +2,10 @@ export type Rgb = readonly [number, number, number];
 
 export const WIDTH = 72;
 export const HEIGHT = 16;
-export const MAX_LOGS = 3;
-export const LOG_SIZES = 3;
-export const FLAME_FLOOR = 12;
+export const MAX_LOGS = 4;
+export const START_LOGS = 2;
+export const LOG_SIZES = 4;
+export const COAL_ROW = 14;
 
 export interface Log {
   x0: number;
@@ -13,62 +14,38 @@ export interface Log {
   yRight: number;
   thickness: number;
   cap: "left" | "right";
+  depth: number;
 }
+
+export const FLAME_DEPTH = 1.5;
 
 export const SLOTS: Log[] = [
-  { x0: 12, x1: 60, yLeft: 12, yRight: 12, thickness: 3, cap: "right" },
-  { x0: 8, x1: 41, yLeft: 9, yRight: 2, thickness: 3, cap: "left" },
-  { x0: 31, x1: 64, yLeft: 2, yRight: 9, thickness: 3, cap: "right" },
+  { x0: 16, x1: 52, yLeft: 10, yRight: 10, thickness: 4, cap: "right", depth: 2 },
+  { x0: 8, x1: 38, yLeft: 10, yRight: 6, thickness: 3, cap: "left", depth: 0 },
+  { x0: 33, x1: 63, yLeft: 6, yRight: 10, thickness: 3, cap: "right", depth: 1 },
+  { x0: 22, x1: 47, yLeft: 6, yRight: 5, thickness: 3, cap: "left", depth: 3 },
 ];
 
-export const BARK_TOP: Rgb = [116, 76, 42];
-export const BARK_MID: Rgb = [80, 50, 26];
-export const BARK_LOW: Rgb = [48, 30, 15];
-export const BARK_KNOT: Rgb = [38, 23, 11];
-export const RING_RIM: Rgb = [140, 98, 58];
-export const RING_CORE: Rgb = [218, 176, 116];
-
-export type Stack = "1" | "2l" | "2r" | "3";
-
-export const STACKS: Stack[] = ["1", "2l", "2r", "3"];
-
-const LEANING: Record<Stack, number[]> = { "1": [], "2l": [1], "2r": [2], "3": [1, 2] };
-const SETTLED: Record<Stack, Stack> = { "1": "1", "2l": "1", "2r": "1", "3": "2r" };
-const ADDED: Record<Stack, Stack> = { "1": "2l", "2l": "3", "2r": "3", "3": "3" };
-
-export function logCount(stack: Stack) {
-  return LEANING[stack].length + 1;
-}
-
-export function leaning(stack: Stack) {
-  return LEANING[stack];
-}
-
-export function settled(stack: Stack) {
-  return SETTLED[stack];
-}
-
-export function added(stack: Stack) {
-  return ADDED[stack];
-}
-
-export function fallingSlot(stack: Stack) {
-  return LEANING[stack][0];
-}
-
-export function freeSlot(stack: Stack) {
-  return [1, 2].find((slot) => !LEANING[stack].includes(slot)) ?? 2;
-}
-
-export function stackLogs(stack: Stack, size: number): Log[] {
-  return [burningLog(size), ...LEANING[stack].map((slot) => SLOTS[slot])];
-}
+const BARK: Rgb[] = [
+  [146, 100, 58],
+  [108, 70, 38],
+  [78, 49, 25],
+  [46, 28, 14],
+  [30, 18, 9],
+];
+const RING_RIM: Rgb = [146, 102, 60];
+const RING_CORE: Rgb = [222, 182, 122];
 
 export function burningLog(size: number): Log {
   const full = SLOTS[0];
-  if (size >= 3) return full;
-  if (size === 2) return { ...full, x0: full.x0 + 5, x1: full.x1 - 4 };
-  return { ...full, x0: full.x0 + 11, x1: full.x1 - 10, yLeft: 13, yRight: 13, thickness: 2 };
+  const trim = [0, 12, 8, 4, 0][size];
+  const thickness = size === 1 ? 2 : size === 2 ? 3 : 4;
+  const y = full.yLeft + full.thickness - thickness;
+  return { ...full, x0: full.x0 + trim, x1: full.x1 - trim, yLeft: y, yRight: y, thickness };
+}
+
+export function pileLogs(logs: number, size: number): Log[] {
+  return [burningLog(size), ...SLOTS.slice(1, logs)];
 }
 
 export function logTop(log: Log, x: number) {
@@ -92,19 +69,22 @@ export interface LogPixel {
 
 export function logPixels(log: Log, seed: number): LogPixel[] {
   const pixels: LogPixel[] = [];
+  const last = log.thickness - 1;
   for (let x = log.x0; x <= log.x1; x++) {
     const top = logTop(log, x);
     const end = log.cap === "right" ? x === log.x1 : x === log.x0;
     const far = log.cap === "right" ? x === log.x0 : x === log.x1;
-    for (let row = 0; row < log.thickness; row++) {
-      const middle = log.thickness === 3 ? row === 1 : row === 0;
+    for (let row = 0; row <= last; row++) {
+      const edge = row === 0 || row === last;
+      if (far && edge && log.thickness > 2) continue;
       let color: Rgb;
-      if (end) color = middle ? RING_CORE : RING_RIM;
-      else if (far && !middle) continue;
-      else if (row === 0) color = BARK_TOP;
-      else if (row === log.thickness - 1) color = BARK_LOW;
-      else color = BARK_MID;
-      if (!end && noise2(x, row, seed) < 0.14) color = BARK_KNOT;
+      if (end) {
+        color = edge && log.thickness > 2 ? RING_RIM : RING_CORE;
+      } else {
+        const shade = Math.round((row / Math.max(1, last)) * 3);
+        const streak = noise2(Math.floor((x + seed * 5) / 4), row, seed) < 0.25 ? 1 : 0;
+        color = BARK[Math.min(4, shade + streak)];
+      }
       pixels.push({ x, y: top + row, color, row, end });
     }
   }

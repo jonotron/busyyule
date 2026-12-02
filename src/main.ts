@@ -1,12 +1,13 @@
 import { device } from "@shared/device";
-import { added, freeSlot, logCount, MAX_LOGS, settled, type Stack } from "./hearth.ts";
-import { HIDDEN_XPM, incomingLog, STEPS } from "./incoming.ts";
+import { MAX_LOGS, START_LOGS } from "./hearth.ts";
+import { incomingLog, STEPS } from "./incoming.ts";
 import { APP, Screen } from "./screen.ts";
-import { fireSection, settleSection } from "./sections.ts";
-import { canAddLog, cool, fuelLeft, levelFor, pileFor, STOKE } from "./session.ts";
+import { catchSection, fireSection, settleSection } from "./sections.ts";
+import { CATCH_HEAT, canAddLog, cool, fuelLeft, levelFor, pileFor } from "./session.ts";
+import { HIDDEN_XPM, type Sprite } from "./xpm.ts";
 
 const MINUTE = 60_000;
-const DEFAULT_MINUTES = 25;
+const DEFAULT_LOG_MINUTES = 10;
 const TICK_MS = 1000;
 
 const SLIDE_IDLE_MS = 500;
@@ -15,29 +16,29 @@ const BLOCKED_STEPS = 2;
 
 const FIRE = "animations/fire.anim";
 const PAUSED_OPACITY = 45;
-const LIT_HEAT = 1;
-const RESUMED_HEAT = 0.6;
+const LIT_HEAT = 0.65;
+const RESUMED_HEAT = 0.5;
 
 type Mode = "ready" | "burning" | "paused" | "out";
 
-async function loadMinutes(): Promise<number> {
+async function loadLogMinutes(): Promise<number> {
   try {
     const { values } = await device.AppsSettingsGet({ app_id: APP });
-    const minutes = Number((values as Record<string, unknown> | undefined)?.session_minutes);
-    return minutes > 0 ? minutes : DEFAULT_MINUTES;
+    const minutes = Number((values as Record<string, unknown> | undefined)?.log_minutes);
+    return minutes > 0 ? minutes : DEFAULT_LOG_MINUTES;
   } catch {
-    return DEFAULT_MINUTES;
+    return DEFAULT_LOG_MINUTES;
   }
 }
 
 function main(): void {
   const screen = new Screen();
 
-  let length = DEFAULT_MINUTES * MINUTE;
-  let remaining = length;
+  let logLength = DEFAULT_LOG_MINUTES * MINUTE;
+  let remaining = START_LOGS * logLength;
   let endsAt = 0;
   let mode: Mode = "ready";
-  let stack: Stack = "3";
+  let logs = START_LOGS;
 
   let heat = 0;
   let cooledAt = 0;
@@ -49,7 +50,7 @@ function main(): void {
   let slide: ReturnType<typeof setInterval> | undefined;
 
   const left = () => (mode === "burning" ? Math.max(0, endsAt - Date.now()) : remaining);
-  const fuel = () => fuelLeft(left(), length);
+  const fuel = () => fuelLeft(left(), logLength);
 
   const fire = (section: string, loop = true, queued = false, opacity = 100) => ({
     id: "fire",
@@ -63,17 +64,18 @@ function main(): void {
     y: 0,
   });
 
-  const incoming = (data: string, x = 0, y = 0) => ({
-    id: "incoming",
+  const overlay = (id: string, z: number, s: Sprite | null) => ({
+    id,
     type: "xpmbitmap" as const,
-    data,
-    x,
-    y,
-    z_index: 5,
+    data: s ? s.data : HIDDEN_XPM,
+    x: s ? s.x : 0,
+    y: s ? s.y : 0,
+    z_index: z,
   });
+  const incoming = (s: Sprite | null) => overlay("incoming", 5, s);
 
   function burningSection(level = levelFor(heat)) {
-    return fireSection(stack, pileFor(fuel()).size, level);
+    return fireSection(logs, pileFor(fuel()).size, level);
   }
 
   function showFire(queued = false) {
@@ -83,27 +85,28 @@ function main(): void {
     screen.draw([fire(section, true, queued)]);
   }
 
-  function stopTimers() {
-    if (tick !== undefined) clearInterval(tick);
+  function stopSlide() {
     if (slide !== undefined) clearInterval(slide);
-    tick = undefined;
     slide = undefined;
   }
 
-  function hideIncoming() {
-    step = 0;
-    if (slide !== undefined) clearInterval(slide);
-    slide = undefined;
-    screen.draw([incoming(HIDDEN_XPM)]);
+  function stopTimers() {
+    if (tick !== undefined) clearInterval(tick);
+    tick = undefined;
+    stopSlide();
   }
+
+  const hidden = () => [incoming(null)];
 
   function ready() {
     mode = "ready";
-    stack = "3";
-    remaining = length;
+    logs = START_LOGS;
+    remaining = START_LOGS * logLength;
+    heat = 0;
+    step = 0;
     shown = "laid";
     stopTimers();
-    screen.draw([fire("laid"), incoming(HIDDEN_XPM)]);
+    screen.draw([fire("laid"), ...hidden()]);
   }
 
   function burn(startHeat: number) {
@@ -121,7 +124,7 @@ function main(): void {
     stopTimers();
     step = 0;
     shown = "paused";
-    screen.draw([fire(burningSection(0), true, false, PAUSED_OPACITY), incoming(HIDDEN_XPM)]);
+    screen.draw([fire(burningSection(0), true, false, PAUSED_OPACITY), ...hidden()]);
   }
 
   function burnOut() {
@@ -131,7 +134,7 @@ function main(): void {
     shown = "ash";
     stopTimers();
     step = 0;
-    screen.draw([fire("out", false), incoming(HIDDEN_XPM)], { seal: true });
+    screen.draw([fire("out", false), ...hidden()], { seal: true });
     screen.draw([fire("ash", true, true)]);
     device.AudioPlay({ application_name: APP, path: "sounds/done.snd" }).catch(() => undefined);
   }
@@ -144,54 +147,50 @@ function main(): void {
       burnOut();
       return;
     }
-    if (pileFor(fuel()).logs < logCount(stack)) {
-      screen.draw([fire(settleSection(stack), false)], { seal: true });
-      stack = settled(stack);
+    if (pileFor(fuel()).logs < logs) {
+      screen.draw([fire(settleSection(logs), false)], { seal: true });
+      logs -= 1;
       shown = "";
     }
     showFire(true);
   }
 
-  function stoke() {
-    heat = Math.min(1, heat + STOKE);
-    showFire();
-  }
-
   function drawIncoming() {
-    const slot = logCount(stack) >= MAX_LOGS ? MAX_LOGS - 1 : freeSlot(stack);
-    const log = step > 0 ? incomingLog(slot, step) : null;
-    screen.draw([log ? incoming(log.data, log.x, log.y) : incoming(HIDDEN_XPM)]);
+    screen.draw([incoming(step > 0 ? incomingLog(logs, step) : null)]);
   }
 
   function land() {
-    hideIncoming();
-    endsAt += length / MAX_LOGS;
-    stack = added(stack);
-    heat = Math.min(1, heat + STOKE * 4);
-    shown = "";
-    showFire();
+    stopSlide();
+    step = 0;
+    const size = pileFor(fuel()).size;
+    endsAt += logLength;
+    logs = Math.min(MAX_LOGS, logs + 1);
+    heat = Math.min(1, heat + CATCH_HEAT);
+    screen.draw([incoming(null), fire(catchSection(logs, size), false)], { seal: true });
+    shown = burningSection();
+    screen.draw([fire(shown, true, true)]);
   }
 
   function onSlide() {
     if (Date.now() - turnedAt < SLIDE_IDLE_MS) return;
     step -= 1;
     if (step <= 0) {
-      hideIncoming();
-      return;
+      step = 0;
+      stopSlide();
     }
     drawIncoming();
   }
 
-  function feed() {
+  function turn(delta: number) {
     turnedAt = Date.now();
     const limit = canAddLog(fuel()) ? STEPS : BLOCKED_STEPS;
-    step = Math.min(limit, step + 1);
+    step = Math.max(0, Math.min(limit, step + delta));
     if (step >= STEPS) {
       land();
       return;
     }
     drawIncoming();
-    if (slide === undefined) slide = setInterval(onSlide, SLIDE_BACK_MS);
+    if (step > 0 && slide === undefined) slide = setInterval(onSlide, SLIDE_BACK_MS);
   }
 
   function onStart() {
@@ -202,7 +201,7 @@ function main(): void {
   }
 
   async function start() {
-    length = (await loadMinutes()) * MINUTE;
+    logLength = (await loadLogMinutes()) * MINUTE;
     if (mode === "ready") ready();
   }
 
@@ -210,9 +209,7 @@ function main(): void {
   const unbind = listen("input", (event) => {
     if (stopped) return;
     if (event.key === "encoder") {
-      if (mode !== "burning") return;
-      if (event.delta < 0) stoke();
-      else feed();
+      if (mode === "burning") turn(event.delta);
       return;
     }
     if (event.action !== "short") return;

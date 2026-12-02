@@ -6,11 +6,11 @@ export interface Pile {
   size: number;
 }
 
-export const STOKE = 0.07;
+export const CATCH_HEAT = 0.3;
 export const COOLING_PER_SECOND = 0.012;
 
-export function fuelLeft(remaining: number, length: number) {
-  return (remaining / length) * MAX_LOGS;
+export function fuelLeft(remaining: number, logLength: number) {
+  return remaining / logLength;
 }
 
 export function pileFor(fuel: number): Pile {

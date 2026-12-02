@@ -1,91 +1,84 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
-  fallingSlot,
-  FLAME_FLOOR,
+  COAL_ROW,
+  FLAME_DEPTH,
   HEIGHT,
-  leaning,
   LOG_SIZES,
   logPixels,
+  MAX_LOGS,
   noise2,
-  settled,
+  pileLogs,
   SLOTS,
-  stackLogs,
-  STACKS,
+  START_LOGS,
   WIDTH,
   type Log,
   type Rgb,
-  type Stack,
 } from "../src/hearth.ts";
-import { fireSection, LEVELS, settleSection } from "../src/sections.ts";
+import { catchSection, fireSection, LEVELS, settleSection } from "../src/sections.ts";
 import { encodeAnim, type Section } from "./anim.ts";
 import { encodePng } from "./png.ts";
 
 const FPS = 10;
 const LOOP = 16;
-const SCROLL_PERIOD = 4;
+const BLEND = 6;
+const WARMUP = 40;
 
 const BLACK: Rgb = [0, 0, 0];
-const CHAR: Rgb = [34, 22, 16];
+const CHAR: Rgb = [30, 20, 14];
 const ASH: Rgb = [92, 86, 80];
 const ASH_DARK: Rgb = [58, 54, 50];
 const STONE: Rgb = [46, 42, 40];
 const STONE_LIGHT: Rgb = [62, 57, 53];
 
 const FLAME: [number, Rgb][] = [
-  [0.16, [70, 6, 0]],
-  [0.3, [150, 22, 0]],
-  [0.46, [228, 72, 0]],
-  [0.62, [255, 138, 10]],
-  [0.78, [255, 200, 50]],
-  [0.92, [255, 240, 160]],
+  [0.12, [60, 4, 0]],
+  [0.24, [140, 18, 0]],
+  [0.4, [220, 64, 0]],
+  [0.56, [255, 132, 10]],
+  [0.72, [255, 196, 48]],
+  [0.88, [255, 240, 160]],
 ];
 
-interface Fire {
-  stack: Stack;
-  size: number;
-  height: number;
-  strength: number;
+interface Heat {
+  emit: number;
+  coal: number;
+  decay: number;
   glow: number;
   sparks: number;
-  char?: number;
-  smoke?: number;
-  ash?: number;
 }
+
+const LEVEL_HEAT: Heat[] = [
+  { emit: 0.42, coal: 0.5, decay: 0.16, glow: 0.55, sparks: 0 },
+  { emit: 0.62, coal: 0.62, decay: 0.1, glow: 0.7, sparks: 1 },
+  { emit: 0.8, coal: 0.75, decay: 0.085, glow: 0.85, sparks: 2 },
+  { emit: 1, coal: 0.9, decay: 0.062, glow: 1, sparks: 5 },
+];
 
 interface Placed {
   log: Log;
   seed: number;
+  burn: number;
+  char: number;
 }
 
-const INTENSITY: Omit<Fire, "stack" | "size">[] = [
-  { height: 2.5, strength: 0.5, glow: 0.55, sparks: 0 },
-  { height: 6, strength: 0.72, glow: 0.7, sparks: 1 },
-  { height: 9, strength: 0.88, glow: 0.85, sparks: 2 },
-  { height: 13, strength: 1.08, glow: 1, sparks: 5 },
-];
-
-function smooth(t: number) {
-  return t * t * (3 - 2 * t);
+interface Scene {
+  logs: Placed[];
+  heat: Heat;
+  coals: [number, number] | null;
+  ash?: number;
+  smoke?: number;
 }
 
-function noise(x: number, y: number, period: number, seed: number) {
-  const xi = Math.floor(x);
-  const yi = Math.floor(y);
-  const wrap = (v: number) => ((v % period) + period) % period;
-  const tx = smooth(x - xi);
-  const ty = smooth(y - yi);
-  const a = noise2(xi, wrap(yi), seed);
-  const b = noise2(xi + 1, wrap(yi), seed);
-  const c = noise2(xi, wrap(yi + 1), seed);
-  const d = noise2(xi + 1, wrap(yi + 1), seed);
-  return (a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty;
-}
-
-function turbulence(x: number, y: number, phase: number) {
-  const coarse = noise(x * 0.42, y * 0.32 + phase * SCROLL_PERIOD, SCROLL_PERIOD, 1);
-  const fine = noise(x * 0.9, y * 0.64 + phase * SCROLL_PERIOD * 2, SCROLL_PERIOD * 2, 2);
-  return coarse * 0.65 + fine * 0.35;
+function rng(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 function mix(a: Rgb, b: Rgb, t: number): Rgb {
@@ -97,194 +90,284 @@ function mix(a: Rgb, b: Rgb, t: number): Rgb {
   ];
 }
 
+function lerp(a: number, b: number, t: number) {
+  return a + (b - a) * Math.max(0, Math.min(1, t));
+}
+
+function smooth(t: number) {
+  return t * t * (3 - 2 * t);
+}
+
 function flameColor(heat: number): Rgb | null {
   let color: Rgb | null = null;
   for (const [threshold, c] of FLAME) if (heat >= threshold) color = c;
   return color;
 }
 
-function pile(fire: Fire): Placed[] {
-  const seeds = [0, ...leaning(fire.stack)];
-  return stackLogs(fire.stack, fire.size).map((log, i) => ({ log, seed: seeds[i] }));
+function hotSpot(x: number, t: number) {
+  const a = Math.sin(x * 0.7 + t * 0.4) + Math.sin(x * 0.29 - t * 0.25 + 1.7);
+  return Math.max(0, Math.min(1, 0.5 + a * 0.35));
 }
 
-class Canvas {
-  px: Rgb[] = Array.from({ length: WIDTH * HEIGHT }, () => BLACK);
+class Fire {
+  heat = new Float32Array(WIDTH * HEIGHT);
+  t = 0;
+  private random: () => number;
 
-  set(x: number, y: number, color: Rgb) {
-    if (x >= 0 && x < WIDTH && y >= 0 && y < HEIGHT) this.px[y * WIDTH + x] = color;
+  constructor(seed: number) {
+    this.random = rng(seed);
   }
 
-  get(x: number, y: number) {
-    return this.px[y * WIDTH + x];
+  step(scene: Scene) {
+    const next = new Float32Array(WIDTH * HEIGHT);
+    const r = this.random;
+    for (let y = 0; y < HEIGHT - 1; y++) {
+      const drift = Math.round(Math.sin(this.t * 0.3 + y * 0.5) * 0.6);
+      for (let x = 0; x < WIDTH; x++) {
+        const at = (dx: number) => this.heat[(y + 1) * WIDTH + Math.max(0, Math.min(WIDTH - 1, x + dx + drift))];
+        const below = at(-1) * 0.2 + at(0) * 0.6 + at(1) * 0.2;
+        next[y * WIDTH + x] = Math.max(0, below - scene.heat.decay * (0.6 + r() * 0.8));
+      }
+    }
+    const inject = (x: number, y: number, amount: number) => {
+      if (x < 0 || x >= WIDTH || y < 0 || y >= HEIGHT) return;
+      const i = y * WIDTH + x;
+      next[i] = Math.max(next[i], amount * (0.7 + r() * 0.3));
+    };
+    if (scene.coals) {
+      for (let x = scene.coals[0]; x <= scene.coals[1]; x++) inject(x, COAL_ROW, scene.heat.coal);
+    }
+    for (const placed of scene.logs) {
+      if (placed.burn <= 0) continue;
+      for (const p of logPixels(placed.log, placed.seed)) {
+        if (p.row !== 0) continue;
+        const spot = hotSpot(p.x, this.t);
+        inject(p.x, p.y - 1, scene.heat.emit * placed.burn * (0.35 + 0.9 * spot * spot));
+      }
+    }
+    this.heat = next;
+    this.t++;
   }
 }
 
-function hearth(canvas: Canvas) {
+function simulate(scene: (frame: number) => Scene, frames: number, seed: number, warm = WARMUP): Float32Array[] {
+  const fire = new Fire(seed);
+  for (let i = 0; i < warm; i++) fire.step(scene(0));
+  const out: Float32Array[] = [];
+  for (let i = 0; i < frames; i++) {
+    fire.step(scene(i));
+    out.push(fire.heat.slice());
+  }
+  return out;
+}
+
+function looped(scene: Scene, seed: number): Float32Array[] {
+  const raw = simulate(() => scene, LOOP + BLEND, seed);
+  return Array.from({ length: LOOP }, (_, i) => {
+    if (i >= BLEND) return raw[i];
+    const t = i / BLEND;
+    return raw[LOOP + i].map((v, k) => v * (1 - t) + raw[i][k] * t);
+  });
+}
+
+function hearth(px: Rgb[]) {
   for (let x = 4; x <= 67; x++) {
     if ((x - 4) % 8 === 7) continue;
-    canvas.set(x, HEIGHT - 1, noise2(Math.floor((x - 4) / 8), 0, 9) < 0.5 ? STONE : STONE_LIGHT);
+    px[(HEIGHT - 1) * WIDTH + x] = noise2(Math.floor((x - 4) / 8), 0, 9) < 0.5 ? STONE : STONE_LIGHT;
   }
 }
 
-function flames(canvas: Canvas, fire: Fire, logs: Placed[], phase: number) {
-  if (fire.height <= 0 || logs.length === 0) return;
-  const left = Math.min(...logs.map((p) => p.log.x0)) + 2;
-  const right = Math.max(...logs.map((p) => p.log.x1)) - 2;
-  const floor = fire.size === 1 && fire.stack === "1" ? FLAME_FLOOR + 1 : FLAME_FLOOR;
-  for (let x = left - 2; x <= right + 2; x++) {
-    const span = Math.max(0, Math.min(1, (x - left + 2) / (right - left + 4)));
-    const base = Math.pow(Math.sin(Math.PI * span), 0.8) * fire.strength;
-    for (let y = 0; y < floor; y++) {
-      const d = (floor - y) / fire.height;
-      if (d > 1.3) continue;
-      const t = turbulence(x, y, phase);
-      const color = flameColor(base * (1.1 - d) + (t - 0.5) * (0.4 + d * 0.8) - 0.04);
-      if (color) canvas.set(x, y, color);
-    }
-  }
-}
-
-function drawLogs(canvas: Canvas, fire: Fire, logs: Placed[], phase: number) {
-  logs.forEach(({ log, seed }, i) => {
-    const burning = i === 0 && seed === 0;
-    const char = fire.char ?? (burning ? [0.8, 0.8, 0.55, 0.3][fire.size] : 0.12);
-    for (const p of logPixels(log, seed + 7)) {
-      let color = p.end ? p.color : mix(p.color, CHAR, p.row === 0 ? char : char * 0.6);
-      if (fire.glow > 0 && !p.end) {
-        const flicker = turbulence(p.x, 3 + i, phase);
-        const ember = noise2(p.x, p.row + i * 5, 3) < (burning ? 0.32 + (3 - fire.size) * 0.15 : 0.12);
-        const lit = burning ? p.row === 0 || fire.size === 1 : p.row === log.thickness - 1;
-        if (ember && lit) color = mix(color, flicker > 0.5 ? [255, 120, 20] : [190, 40, 0], fire.glow * (0.4 + flicker));
-        else if (lit) color = mix(color, [150, 60, 20], fire.glow * 0.25);
-      } else if (fire.glow > 0) {
-        color = mix(color, [200, 110, 50], fire.glow * 0.25);
+function drawLogs(px: Rgb[], logs: Placed[], heat: Float32Array, mask?: Set<number>) {
+  for (const { log, seed, burn, char } of logs) {
+    for (const p of logPixels(log, seed)) {
+      const i = p.y * WIDTH + p.x;
+      if (p.y < 0 || p.y >= HEIGHT || p.x < 0 || p.x >= WIDTH) continue;
+      let color = p.end ? p.color : mix(p.color, CHAR, p.row === 0 ? char : char * 0.7);
+      const h = heat[i];
+      if (burn > 0 && !p.end) {
+        const crack = p.row > 0 && noise2(Math.floor((p.x + p.row * 3) / 2), p.row + seed * 4, 3) < 0.1 + char * 0.3;
+        if (crack) color = mix(color, h > 0.5 ? [255, 140, 30] : [200, 44, 0], Math.min(1, h * 1.4) * burn);
+        else if (p.row === log.thickness - 1) color = mix(color, [170, 70, 20], h * 0.5 * burn);
+      } else if (burn > 0) {
+        color = mix(color, [210, 120, 60], h * 0.4);
       }
-      canvas.set(p.x, p.y, color);
-    }
-  });
-}
-
-function sparks(canvas: Canvas, fire: Fire, frame: number) {
-  for (let i = 0; i < fire.sparks; i++) {
-    const offset = Math.floor(noise2(i, 1, 11) * LOOP);
-    const age = (frame + offset) % LOOP;
-    if (age >= 8) continue;
-    const x = 16 + Math.floor(noise2(i, 2, 11) * 40) + Math.round(Math.sin((age + i) * 0.9) * 1.2);
-    const y = 5 - Math.floor(age * 1.2);
-    if (y < 0 || x < 0 || x >= WIDTH || canvas.get(x, y) !== BLACK) continue;
-    canvas.set(x, y, age < 3 ? [255, 230, 140] : age < 6 ? [255, 150, 30] : [170, 50, 0]);
-  }
-}
-
-function smoke(canvas: Canvas, amount: number, frame: number, wisps: number, loop: number) {
-  for (let i = 0; i < wisps; i++) {
-    const start = Math.floor(noise2(i, 4, 5) * loop);
-    const age = (frame - start + loop) % loop;
-    if (age > 12) continue;
-    const x = 26 + Math.floor(noise2(i, 5, 5) * 20) + Math.round(Math.sin(age * 0.7 + i) * 1.5);
-    const y = 11 - Math.floor(age * 0.9);
-    canvas.set(x, y, mix(BLACK, [110, 104, 98], (1 - age / 12) * amount));
-  }
-}
-
-function ashMound(canvas: Canvas, amount: number) {
-  for (let x = 24; x <= 48; x++) {
-    const h = Math.round(2 * Math.sin((Math.PI * (x - 24)) / 24));
-    for (let y = HEIGHT - 1 - h; y < HEIGHT - 1; y++) {
-      canvas.set(x, y, mix(BLACK, noise2(x, y, 13) < 0.5 ? ASH : ASH_DARK, amount));
+      px[i] = color;
+      mask?.add(i);
     }
   }
 }
 
-function render(fire: Fire, frame: number, logs = pile(fire)): Rgb[] {
-  const canvas = new Canvas();
-  const phase = (((frame % LOOP) + LOOP) % LOOP) / LOOP;
-  hearth(canvas);
-  if (fire.ash) ashMound(canvas, fire.ash);
-  flames(canvas, fire, logs, phase);
-  drawLogs(canvas, fire, logs, phase);
-  sparks(canvas, fire, frame);
-  if (fire.smoke) smoke(canvas, fire.smoke, frame, 6, LOOP);
-  return canvas.px;
+function render(scene: Scene, heat: Float32Array, frame: number): Rgb[] {
+  const px: Rgb[] = Array.from({ length: WIDTH * HEIGHT }, () => BLACK);
+  hearth(px);
+
+  if (scene.ash) {
+    for (let x = 22; x <= 50; x++) {
+      const h = Math.round(2 * Math.sin((Math.PI * (x - 22)) / 28));
+      for (let y = HEIGHT - 1 - h; y < HEIGHT - 1; y++) {
+        px[y * WIDTH + x] = mix(BLACK, noise2(x, y, 13) < 0.5 ? ASH : ASH_DARK, scene.ash);
+      }
+    }
+  }
+
+  const behind = scene.logs.filter((p) => p.log.depth < FLAME_DEPTH);
+  const front = scene.logs.filter((p) => p.log.depth >= FLAME_DEPTH);
+  const back = new Set<number>();
+  drawLogs(px, behind, heat, back);
+  for (let i = 0; i < WIDTH * HEIGHT; i++) {
+    if (back.has(i) && heat[i] < 0.45) continue;
+    const color = flameColor(heat[i]);
+    if (color) px[i] = color;
+  }
+
+  if (scene.coals) {
+    for (let x = scene.coals[0]; x <= scene.coals[1]; x++) {
+      const h = heat[COAL_ROW * WIDTH + x];
+      const hot = noise2(x, frame, 17) < 0.5;
+      px[COAL_ROW * WIDTH + x] = mix([70, 12, 0], hot ? [255, 120, 20] : [200, 50, 0], h * scene.heat.glow * 1.3);
+    }
+  }
+
+  drawLogs(px, front, heat);
+
+  for (let s = 0; s < scene.heat.sparks; s++) {
+    const age = (frame + Math.floor(noise2(s, 1, 11) * LOOP)) % LOOP;
+    if (age >= 7) continue;
+    const x = 18 + Math.floor(noise2(s, 2, 11) * 36) + Math.round(Math.sin((age + s) * 0.9));
+    const y = 4 - Math.floor(age * 1.1);
+    if (y < 0 || px[y * WIDTH + x] !== BLACK) continue;
+    px[y * WIDTH + x] = age < 2 ? [255, 230, 140] : age < 5 ? [255, 150, 30] : [160, 44, 0];
+  }
+
+  if (scene.smoke) {
+    for (let s = 0; s < 4; s++) {
+      const age = (frame + Math.floor(noise2(s, 4, 5) * 24)) % 24;
+      if (age > 12) continue;
+      const x = 28 + Math.floor(noise2(s, 5, 5) * 16) + Math.round(Math.sin(age * 0.7 + s) * 1.5);
+      const y = 12 - Math.floor(age * 0.9);
+      if (y >= 0) px[y * WIDTH + x] = mix(BLACK, [110, 104, 98], (1 - age / 12) * scene.smoke);
+    }
+  }
+  return px;
 }
 
-function loop(fire: Fire): Rgb[][] {
-  return Array.from({ length: LOOP }, (_, f) => render(fire, f));
+const CHAR_BY_SIZE = [1, 0.85, 0.65, 0.45, 0.25];
+
+function placed(logs: Log[], burns: number[], chars: number[], seeds = logs.map((_, i) => i)): Placed[] {
+  return logs.map((log, i) => ({ log, seed: seeds[i], burn: burns[i], char: chars[i] }));
 }
 
-function lerp(a: number, b: number, t: number) {
-  return a + (b - a) * Math.max(0, Math.min(1, t));
+function coalsUnder(log: Log): [number, number] {
+  return [log.x0 - 3, log.x1 + 3];
 }
 
-function settle(from: Stack): Rgb[][] {
-  const slot = fallingSlot(from);
-  const start = SLOTS[slot];
-  const bed = SLOTS[0];
-  const fire: Fire = { stack: settled(from), size: LOG_SIZES, ...INTENSITY[2], sparks: 6 };
-  const staying = leaning(from)
-    .filter((s) => s !== slot)
-    .map((s) => ({ log: SLOTS[s], seed: s }));
-  const frames = 8;
-  return Array.from({ length: frames }, (_, k) => {
-    const t = smooth(k / (frames - 1));
-    const at = (a: number, b: number) => Math.round(lerp(a, b, t));
-    const falling: Log = {
-      ...start,
-      x0: at(start.x0, bed.x0),
-      x1: at(start.x1, bed.x1),
-      yLeft: at(start.yLeft, bed.yLeft),
-      yRight: at(start.yRight, bed.yRight),
+function burningScene(logs: number, size: number, level: number): Scene {
+  const pile = pileLogs(logs, size);
+  return {
+    logs: placed(
+      pile,
+      pile.map((_, i) => (i === 0 ? 1 : 0.4)),
+      pile.map((_, i) => (i === 0 ? CHAR_BY_SIZE[size] : 0.15)),
+    ),
+    heat: LEVEL_HEAT[level],
+    coals: coalsUnder(SLOTS[0]),
+  };
+}
+
+function loopFrames(scene: Scene, seed: number): Rgb[][] {
+  return looped(scene, seed).map((heat, f) => render(scene, heat, f));
+}
+
+function catching(logs: number, size: number, seed: number): Rgb[][] {
+  const frames = 24;
+  const base = burningScene(logs, size, 2);
+  const scene = (f: number): Scene => {
+    const t = f / (frames - 1);
+    return {
+      ...base,
+      logs: base.logs.map((p, i) =>
+        i === logs - 1 ? { ...p, burn: lerp(0, 0.4, t * 1.5), char: lerp(0, 0.15, t) } : p,
+      ),
+      heat: { ...LEVEL_HEAT[3], emit: lerp(0.8, 1, Math.sin(Math.PI * t)), sparks: 6 },
     };
-    return render(fire, k - frames + LOOP, [{ log: falling, seed: slot }, ...staying]);
-  });
+  };
+  return simulate(scene, frames, seed).map((heat, f) => render(scene(f), heat, f));
 }
 
-function out(): Rgb[][] {
-  const start: Fire = { stack: "1", size: 1, ...INTENSITY[0] };
-  return Array.from({ length: 24 }, (_, k) => {
-    const t = k / 14;
-    return render(
-      {
-        ...start,
-        height: lerp(start.height, 0, t),
-        strength: lerp(start.strength, 0, t),
-        glow: lerp(start.glow, 0, t),
-        sparks: 0,
-        char: 0.9,
-        smoke: 1,
-        ash: Math.min(1, t),
-      },
-      k,
-      t < 1 ? pile(start) : [],
-    );
+function settling(logs: number, seed: number): Rgb[][] {
+  const frames = 10;
+  const scene = (f: number): Scene => {
+    const t = smooth(f / (frames - 1));
+    const from = SLOTS[logs - 1];
+    const to = SLOTS[0];
+    const at = (a: number, b: number) => Math.round(lerp(a, b, t));
+    const falling = { ...from, x0: at(from.x0, to.x0), x1: at(from.x1, to.x1), yLeft: at(from.yLeft, to.yLeft), yRight: at(from.yRight, to.yRight), depth: to.depth };
+    const resting = SLOTS.slice(1, logs - 1);
+    return {
+      logs: placed(
+        [falling, ...resting],
+        [0.8, ...resting.map(() => 0.4)],
+        [0.15, ...resting.map(() => 0.15)],
+        [logs - 1, ...resting.map((_, i) => i + 1)],
+      ),
+      heat: { ...LEVEL_HEAT[2], sparks: 6 },
+      coals: coalsUnder(SLOTS[0]),
+    };
+  };
+  return simulate(scene, frames, seed).map((heat, f) => render(scene(f), heat, f));
+}
+
+function out(seed: number): Rgb[][] {
+  const frames = 26;
+  const start = burningScene(1, 1, 0);
+  const scene = (f: number): Scene => {
+    const t = f / 14;
+    return {
+      logs: t < 1 ? start.logs.map((p) => ({ ...p, burn: 1 - t, char: 1 })) : [],
+      heat: { ...start.heat, emit: lerp(start.heat.emit, 0, t), coal: lerp(start.heat.coal, 0, t), glow: lerp(1, 0, t) },
+      coals: t < 1.4 ? start.coals : null,
+      ash: Math.min(1, t),
+      smoke: 1,
+    };
+  };
+  const fire = new Fire(seed);
+  for (let i = 0; i < WARMUP; i++) fire.step(start);
+  return Array.from({ length: frames }, (_, f) => {
+    fire.step(scene(f));
+    return render(scene(f), fire.heat, f);
   });
 }
 
 function ash(): Rgb[][] {
-  return Array.from({ length: 32 }, (_, k) => {
-    const canvas = new Canvas();
-    hearth(canvas);
-    ashMound(canvas, 1);
-    if (noise2(Math.floor(k / 4), 0, 21) < 0.25) canvas.set(30 + (k % 12), 13, [120, 30, 0]);
-    smoke(canvas, 0.6, k, 2, 32);
-    return canvas.px;
-  });
+  const scene: Scene = { logs: [], heat: { ...LEVEL_HEAT[0], sparks: 0 }, coals: null, ash: 1, smoke: 0.5 };
+  const empty = new Float32Array(WIDTH * HEIGHT);
+  return Array.from({ length: 24 }, (_, f) => render(scene, empty, f));
+}
+
+function laid(): Rgb[] {
+  const pile = pileLogs(START_LOGS, LOG_SIZES);
+  const scene: Scene = { logs: placed(pile, pile.map(() => 0), pile.map(() => 0)), heat: LEVEL_HEAT[0], coals: null };
+  return render(scene, new Float32Array(WIDTH * HEIGHT), 0);
 }
 
 export function sections(): Section[] {
   const list: Section[] = [];
-  for (const stack of STACKS) {
+  let seed = 1;
+  for (let logs = 1; logs <= MAX_LOGS; logs++) {
     for (let size = 1; size <= LOG_SIZES; size++) {
       for (let level = 0; level < LEVELS; level++) {
-        list.push({ name: fireSection(stack, size, level), frames: loop({ stack, size, ...INTENSITY[level] }) });
+        list.push({ name: fireSection(logs, size, level), frames: loopFrames(burningScene(logs, size, level), seed++) });
       }
     }
   }
-  for (const from of ["3", "2l", "2r"] as Stack[]) list.push({ name: settleSection(from), frames: settle(from) });
-  const unlit: Fire = { stack: "3", size: LOG_SIZES, height: 0, strength: 0, glow: 0, sparks: 0, char: 0 };
-  list.push({ name: "laid", frames: [render(unlit, 0)] });
-  list.push({ name: "out", frames: out() });
+  for (let logs = 2; logs <= MAX_LOGS; logs++) {
+    for (let size = 1; size <= LOG_SIZES; size++) {
+      list.push({ name: catchSection(logs, size), frames: catching(logs, size, seed++) });
+    }
+    list.push({ name: settleSection(logs), frames: settling(logs, seed++) });
+  }
+  list.push({ name: "laid", frames: [laid()] });
+  list.push({ name: "out", frames: out(seed++) });
   list.push({ name: "ash", frames: ash() });
   return list;
 }
