@@ -217,7 +217,8 @@ function rest(logs: number): Fire {
   return { logs, height: 3.5, strength: 0.5, glow: 0.45, char: 0.3, sparks: 0 };
 }
 
-const EMBERS: Fire = { logs: 1, height: 3, strength: 0.42, glow: 0.55, char: 0.75, sparks: 0 };
+const EMBERS: Fire = { logs: 1, height: 4, strength: 0.55, glow: 0.85, char: 0.55, sparks: 1 };
+const DARK: Fire = { ...EMBERS, height: 0, strength: 0, glow: 0, char: 0.6, sparks: 0 };
 
 function lerpFire(a: Fire, b: Fire, t: number): Fire {
   const k = Math.max(0, Math.min(1, t));
@@ -259,10 +260,9 @@ function add(logs: number): Rgb[][] {
 }
 
 function out(): Rgb[][] {
-  const dark: Fire = { ...EMBERS, height: 0, strength: 0, glow: 0, char: 0.9 };
   return Array.from({ length: 24 }, (_, k) => {
     const t = Math.min(1, k / 10);
-    return render({ ...lerpFire(EMBERS, dark, t), smoke: k < 22 ? 1 : 0 }, k);
+    return render({ ...lerpFire(EMBERS, DARK, t), smoke: k < 22 ? 1 : 0 }, k);
   });
 }
 
@@ -276,7 +276,7 @@ export function sections(): Section[] {
   }
   list.push({ name: "embers", frames: loop(EMBERS) });
   list.push({ name: "out", frames: out() });
-  list.push({ name: "dark", frames: [render({ ...EMBERS, height: 0, strength: 0, glow: 0, char: 0.9 }, 0)] });
+  list.push({ name: "dark", frames: [render(DARK, 0)] });
   return list;
 }
 
