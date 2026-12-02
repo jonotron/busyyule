@@ -1,21 +1,22 @@
 # Yule Log
 
-A focus timer for the BUSY Bar with no numbers on it, just a little fireplace. Light the fire and get to work. The logs burn down as the session goes, and when the last one is ash, you're done.
+A focus timer for the BUSY Bar with no numbers on it, just a little fireplace. Light the fire and get to work. The logs burn down as you work, and when the last one is ash, you're done.
 
 ![Yule Log running on the BUSY Bar emulator](docs/demo.gif)
 
-The demo above is a one-minute session so it fits in a GIF, and the cooling is sped up in the middle part.
+The demo above burns each log in about 25 seconds so it fits in a GIF.
 
 ## How it works
 
 - **Start/Pause** lights the fire. Press it again to bank the fire while you take a break, and once more to carry on.
-- **Turn the wheel left** to stoke. Every click livens the flames a little. Leave the fire alone and it slowly settles down to a low glow, though it won't go out while there's wood left. Stoking is just for the look and feel. It doesn't change how long the session lasts.
-- **Turn the wheel right** to feed a new log. Each click pushes it a little further onto the fire. Stop turning and it slides back off. Push it all the way and it lands on the stack and catches, which adds a third of a session.
-- The fire starts with three logs, one on the bottom and two leaning on it, and each burns for a third of the session. The bottom log chars and shrinks, then the next one falls into its place. There's only room for three, so a log you try to add to a full fire bounces back.
+- The fire starts with two logs. Each log burns for the time set in the app settings (10 minutes unless you change it), so a fresh fire is a 20 minute session.
+- **Turn the wheel right** to push a new log onto the fire, a little further with each click. Turn it back left to pull the log off again, or just let go and it slides back by itself. Push it all the way and it drops onto the pile and catches, which adds one more log's worth of time. There's room for four logs, so a log you push at a full fire bounces off.
+- **Press the wheel** to poke the fire. A poker comes in and stirs the coals, and each press while it's there livens the flames a bit more. After a few seconds it goes away. Left alone, the fire settles down to a low glow, but it won't go out while there's wood on it. Poking is only for the look. It doesn't change how long the fire lasts.
+- The bottom log chars and shrinks as it burns. When it's gone, the log resting on top drops down into its place.
 - When the fire goes out you hear a soft chime. Press Start to lay a new fire.
 - **Back** leaves the app.
 
-The session length (15, 25, 45 or 60 minutes) is in the app settings on the bar or in the web interface.
+The log burn time (5, 10, 15, 20 or 30 minutes) is in the app settings on the bar or in the web interface.
 
 ## Building
 
@@ -28,7 +29,7 @@ npm run app:run
 
 ## The fire
 
-Nothing here is drawn by hand. `tools/fire.ts` draws the logs and the flames with a bit of looping noise and writes them straight into BUSY's `.anim` format, one named section per state of the fire: how many logs are on it, how far the bottom one has burned and how hot it is, plus a few one-off moments like a log settling or the fire going out. The app only asks the bar to switch sections when one of those changes, so the flames run at 10 fps on the device without a request for every frame. The log you feed in with the wheel is the only thing drawn per click, as a small bitmap on top. `src/hearth.ts` holds the log shapes, and both the generator and the app use it, so the log you push in matches the ones already on the fire.
+Nothing here is drawn by hand. `tools/fire.ts` runs a small heat simulation: every burning bit of wood and the coal bed under the logs give off heat, and the heat rises, drifts and cools a little each frame. The colour of each cell comes from how hot it is, so the flames only grow out of wood that's actually on the fire. The generator runs it ahead of time and writes the frames straight into BUSY's `.anim` format, one named section per state of the fire: how many logs are on it, how far the bottom one has burned and how hot it is, plus a few one-off moments like a new log catching, a log settling or the fire going out. The app only asks the bar to switch sections when one of those changes, so the flames run at 10 fps on the device without a request for every frame. The log you push in with the wheel and the poker are the only things drawn live, as small bitmaps on top. `src/hearth.ts` holds the log shapes, and both the generator and the app use it, so the log you push in matches the ones already on the fire.
 
 `tools/chime.ts` makes the end-of-session sound as raw PCM, which is what `.snd` files are, and `tools/icons.ts` makes the two app icons.
 
