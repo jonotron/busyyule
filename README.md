@@ -1,140 +1,48 @@
 # Yule Log
 
-A pixel yule log that burns down as you focus
+A focus timer for the BUSY Bar that looks like a little fireplace. Light the fire and get to work. When the last log has burned down, the session is over.
 
-A JavaScript app for the BUSY Bar, generated from the BUSY JS app template.
+![Yule Log running on the BUSY Bar emulator](docs/demo.gif)
 
-## Getting started
+The demo above is a one-minute session so it fits in a GIF.
+
+## How it works
+
+- **Start/Pause** lights the fire and starts the session. The fire flares up when you stoke it. Press it again to bank the fire to a glow while you take a break.
+- **Turn the wheel** to build up the bar under the timer. Fill it and a fresh log drops onto the fire, which buys you another third of a session. Stop short and the bar slowly falls back.
+- The fire starts with three logs, and each one burns for a third of the session. You can't stack more than three logs, so the most time on the fire is one full session.
+- When the fire goes out you hear a soft chime. Press Start to lay a new fire.
+- **Back** leaves the app.
+
+The session length (15, 25, 45 or 60 minutes) is in the app settings on the bar or in the web interface.
+
+## Building
 
 ```sh
 npm install
-npm run build         # build the app into dist/com.twostoryrobot.yulelog.tgz
-npm run app:install   # install it on the BUSY Bar connected over USB
-npm run app:run       # launch the installed app
+npm run build         # dist/com.twostoryrobot.yulelog.tgz
+npm run app:install   # install it on a BUSY Bar connected over USB
+npm run app:run
 ```
 
-The app's id is `com.twostoryrobot.yulelog`, set in `src/appmeta/manifest.json`. An id is `<namespace>.<app>`, at most 32 characters, made of Latin letters, digits, underscores, dashes, and dots, and not starting with a dot. If yours still says `app.example`, change it to your own namespace before publishing.
+## The fire
 
-## Layout
+Nothing here is drawn by hand. `tools/fire.ts` draws the logs and the flames with a bit of looping noise and writes them straight into BUSY's `.anim` format, one named section per fire state (`burn-3`, `rest-2`, `flare-1`, `add-3`, `embers`, `out` and so on). The app only asks the bar to switch sections when something changes, so the flames run at 10 fps on the device without the app sending a request for every frame. The time is a countdown element, which the bar also updates itself.
 
-`src/` is the app — everything in it is yours to edit.
+`tools/chime.ts` makes the end-of-session sound as raw PCM, which is what `.snd` files are, and `tools/icons.ts` makes the two app icons.
 
-The entry point is `src/main.ts` (or `src/main.js`). The name is fixed: the build turns it into `scripts/main.js`, the file the BUSY Bar starts. Any imported modules are emitted as separate files alongside it in `scripts/`, unless `npm run build -- --bundle` inlines them.
-
-`src/main.ts` is run from top to bottom, not imported: it starts the app by calling `main()` at the end and must not export anything. Imported modules can use standard exports.
-
-```
-my-app/
-├── src/                          the app
-│   ├── main.ts                   the entry point: function main(), called at the end
-│   ├── appmeta/
-│   │   ├── manifest.json         id, name, version, api_version
-│   │   ├── settings.json         the settings screen — optional
-│   │   ├── icon_front_8x8.png    front icon, 8×8 color — optional
-│   │   └── icon_back_11x11.png   back icon, 11×11 grayscale — optional
-│   ├── images/
-│   ├── animations/
-│   └── sounds/
-├── shared/                       app-level helpers, imported as @shared/*
-```
-
-Both icons are optional; without them a default is used.
-
-## Resources
-
-Anything in `src/` that isn't a source file is copied into the package, sorted by what the BUSY Bar can read:
-
-| Extension | Destination |
-| --- | --- |
-| `.png` `.image` | `images/` |
-| `.anim` | `animations/` |
-| `.snd` | `sounds/` |
-| anything else | `resources/` |
-
-A file in `src/images`, `src/animations` or `src/sounds` keeps its folder as long as the BUSY Bar reads its format.
-
-`images/`, `animations/` and `sounds/` hold only those formats. An image, animation or sound in another format — `.jpg`, `.gif`, `.svg`, `.wav`, `.mp3` and the like — goes to `resources/`, and the build warns that the device cannot read it.
-
-Everything the app draws goes through the layout helpers in `@busy-app/busy-lib`: build a tree out of `row` / `column` / `stack`, hand it to `render()`, and send the result with `device.DisplayDraw()`. The screen is 72×16 pixels.
-
-## Input
-
-`listen("input", handler)` delivers the device keys: `ok`, `start` and `back` with a `press` / `release` / `short` / `long` / `repeat` action, and `encoder` with a `delta` of `1` or `-1`. It returns an unbind function.
-
-Use `short` as the default action for a button press: it fires once, after a normal press and release. `press` fires immediately on key down and is followed by `short`, so handling `press` as a tap can react twice. Use `long` and `repeat` for hold gestures.
-
-## Commands
-
-| Command | Description |
-| --- | --- |
-| `npm run build` | empties `dist/` and builds the package into `dist/com.twostoryrobot.yulelog.tgz` |
-| `npm run build -- --emit dir` | leaves the `com.twostoryrobot.yulelog/` folder instead of the `.tgz` |
-| `npm run build -- --emit both` | leaves the folder and the `.tgz` |
-| `npm run build -- --out <path>` | builds into `<path>` instead, replacing only this app's package there |
-| `npm run build -- --tgz-name <name>` | names the `.tgz`, e.g. `"{id}-{version}.tgz"` |
-| `npm run build -- --no-minify` | readable output, for debugging |
-| `npm run build -- --bundle` | inlines every module into one `main.js` |
-| `npm run build -- --addr <host>` | sets the BUSY Bar address the app connects to, `localhost` by default |
-| `npm run typecheck` | type-checks the app |
-| `npm run app:install` | installs `dist/com.twostoryrobot.yulelog.tgz` on the BUSY Bar; build it first with `npm run build` |
-| `npm run app:uninstall` | removes the app from the BUSY Bar, keeping its settings |
-| `npm run app:run` | launches the installed app |
-| `npm run app:stop` | quits the running app |
-
-The four `app:` commands talk to the BUSY Bar connected over USB. For a device connected over Wi-Fi, pass `--addr <host>` with its network IP address or hostname, and `--password <password>` if password protection is enabled:
+The generated files are committed, because the apps catalog runs `busy-cli build` without running npm scripts. After changing a tool, regenerate them:
 
 ```sh
-npm run app:install -- --addr <host>
-npm run app:install -- --addr <host> --password <password>
+npm run assets
 ```
 
-## Build output
+Pass a folder as the second argument to `tools/fire.ts` to also get every frame as a scaled-up PNG:
 
-The package folder is named after the app id:
-
-```
-dist/
-└── com.twostoryrobot.yulelog/
-    ├── appmeta/manifest.json
-    ├── scripts/main.js
-    └── images/ animations/ sounds/ resources/
+```sh
+node tools/fire.ts src/animations/fire.anim /tmp/fire-preview
 ```
 
-By default the build packs that folder into `dist/com.twostoryrobot.yulelog.tgz`, with the folder itself at the root of the archive, and removes the folder; `--emit dir` keeps only the folder, `--emit both` keeps both. `--tgz-name` gives the archive another name; `{id}` and `{version}` in it are replaced with the manifest values.
+## License
 
-## Releasing
-
-Pushing a git tag matching the manifest `version` (e.g. `0.1.0`) builds the app and attaches `com.twostoryrobot.yulelog-<version>.tgz` to a GitHub release. The release notes open with the app's name, id, version and API version. The release fails when the tag differs from the manifest `version`.
-
-## Manifest
-
-`src/appmeta/manifest.json` carries the app's identity and a couple of knobs (see the [apps documentation](https://github.com/busy-app/busybar-firmware/blob/dev/documentation/JavaScript%20Applications.dox.md)):
-
-| Field | Description |
-| --- | --- |
-| `format_version` | manifest format, `1` — required |
-| `id` | up to 32 characters — required |
-| `name` | display name — required |
-| `version` | semver, e.g. `1.0.0` — required |
-| `api_version` | minimum BUSY Bar HTTP API version the app needs, e.g. `27.12.0` — required |
-| `description`, `author` | free form, default `""` |
-| `heap_size_kib` | memory for the app heap, 1–512, default 128 |
-| `debug` | when true, shown only in developer mode, default false |
-
-Raise `heap_size_kib` if the app runs out of memory.
-
-## Node version
-
-The app builds on Node 24 — the version in `.nvmrc` and the range `engines` allows. Node 26 breaks the build and is excluded. With `fnm` or `nvm` installed, `fnm use` / `nvm use` picks the right one up from `.nvmrc`.
-
-## Settings
-
-To give the app a settings screen, add `src/appmeta/settings.json` describing the fields, then read the stored values:
-
-```ts
-import { loadValues } from "@shared/settings";
-
-const values = await loadValues();
-```
-
-`loadValues()` returns `null` when nothing is stored yet — use the defaults.
+MIT
