@@ -1,0 +1,18 @@
+{
+  "format_version": 1,
+  "version": 1,
+  "fields": {
+    "session_minutes": {
+      "label": "Session length",
+      "description": "How long a full fire burns, in minutes.",
+      "type": "enum",
+      "default": "25",
+      "options": [
+        { "value": "15", "label": "15 min" },
+        { "value": "25", "label": "25 min" },
+        { "value": "45", "label": "45 min" },
+        { "value": "60", "label": "60 min" }
+      ]
+    }
+  }
+}
