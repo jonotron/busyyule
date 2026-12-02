@@ -1,9 +1,10 @@
 import { device } from "@shared/device";
 import { MAX_LOGS, START_LOGS } from "./hearth.ts";
 import { incomingLog, STEPS } from "./incoming.ts";
+import { ENTER_STEPS, poker, type PokerPose } from "./poker.ts";
 import { APP, Screen } from "./screen.ts";
 import { catchSection, fireSection, settleSection } from "./sections.ts";
-import { CATCH_HEAT, canAddLog, cool, fuelLeft, levelFor, pileFor } from "./session.ts";
+import { CATCH_HEAT, canAddLog, cool, fuelLeft, levelFor, pileFor, POKE } from "./session.ts";
 import { HIDDEN_XPM, type Sprite } from "./xpm.ts";
 
 const MINUTE = 60_000;
@@ -13,6 +14,10 @@ const TICK_MS = 1000;
 const SLIDE_IDLE_MS = 500;
 const SLIDE_BACK_MS = 120;
 const BLOCKED_STEPS = 2;
+
+const POKER_STEP_MS = 90;
+const JAB_MS = 160;
+const POKER_IDLE_MS = 3000;
 
 const FIRE = "animations/fire.anim";
 const PAUSED_OPACITY = 45;
@@ -49,6 +54,11 @@ function main(): void {
   let tick: ReturnType<typeof setInterval> | undefined;
   let slide: ReturnType<typeof setInterval> | undefined;
 
+  let pokerPhase: "away" | "entering" | "in" | "leaving" = "away";
+  let pokerOut = ENTER_STEPS;
+  let pokedAt = 0;
+  let pokerTimer: ReturnType<typeof setTimeout> | undefined;
+
   const left = () => (mode === "burning" ? Math.max(0, endsAt - Date.now()) : remaining);
   const fuel = () => fuelLeft(left(), logLength);
 
@@ -73,6 +83,7 @@ function main(): void {
     z_index: z,
   });
   const incoming = (s: Sprite | null) => overlay("incoming", 5, s);
+  const pokerEl = (pose: PokerPose | null) => overlay("poker", 6, pose ? poker(pose) : null);
 
   function burningSection(level = levelFor(heat)) {
     return fireSection(logs, pileFor(fuel()).size, level);
@@ -90,13 +101,21 @@ function main(): void {
     slide = undefined;
   }
 
+  function stopPoker() {
+    if (pokerTimer !== undefined) clearTimeout(pokerTimer);
+    pokerTimer = undefined;
+    pokerPhase = "away";
+    pokerOut = ENTER_STEPS;
+  }
+
   function stopTimers() {
     if (tick !== undefined) clearInterval(tick);
     tick = undefined;
     stopSlide();
+    stopPoker();
   }
 
-  const hidden = () => [incoming(null)];
+  const hidden = () => [incoming(null), pokerEl(null)];
 
   function ready() {
     mode = "ready";
@@ -153,6 +172,52 @@ function main(): void {
       shown = "";
     }
     showFire(true);
+  }
+
+  function drawPoker(pose: PokerPose | null) {
+    screen.draw([pokerEl(pose)]);
+  }
+
+  function pokerStep() {
+    pokerTimer = undefined;
+    if (mode !== "burning") return;
+    if (pokerPhase === "entering") {
+      pokerOut -= 1;
+      if (pokerOut <= 0) pokerPhase = "in";
+    } else if (pokerPhase === "in") {
+      const idle = Date.now() - pokedAt;
+      if (idle < POKER_IDLE_MS) {
+        drawPoker({ jab: false });
+        pokerTimer = setTimeout(pokerStep, POKER_IDLE_MS - idle);
+        return;
+      }
+      pokerPhase = "leaving";
+    }
+    if (pokerPhase === "leaving") {
+      pokerOut += 1;
+      if (pokerOut > ENTER_STEPS) {
+        stopPoker();
+        drawPoker(null);
+        return;
+      }
+    }
+    drawPoker(pokerPhase === "in" ? { jab: true } : { out: pokerOut / ENTER_STEPS });
+    pokerTimer = setTimeout(pokerStep, pokerPhase === "in" ? JAB_MS : POKER_STEP_MS);
+  }
+
+  function poke() {
+    pokedAt = Date.now();
+    heat = Math.min(1, heat + POKE);
+    showFire();
+    if (pokerPhase === "entering") return;
+    if (pokerTimer !== undefined) clearTimeout(pokerTimer);
+    if (pokerPhase === "in") {
+      drawPoker({ jab: true });
+      pokerTimer = setTimeout(pokerStep, JAB_MS);
+      return;
+    }
+    pokerPhase = "entering";
+    pokerStep();
   }
 
   function drawIncoming() {
@@ -213,6 +278,7 @@ function main(): void {
       return;
     }
     if (event.action !== "short") return;
+    if (event.key === "ok" && mode === "burning") poke();
     if (event.key === "start") onStart();
     if (event.key === "back") {
       stopped = true;

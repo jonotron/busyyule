@@ -6,6 +6,7 @@ export interface Pile {
   size: number;
 }
 
+export const POKE = 0.14;
 export const CATCH_HEAT = 0.3;
 export const COOLING_PER_SECOND = 0.012;
 
