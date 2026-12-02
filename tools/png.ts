@@ -23,15 +23,17 @@ function chunk(type: string, data: Uint8Array) {
   return out;
 }
 
-export function encodePng(width: number, height: number, pixels: Rgb[], scale = 1): Uint8Array {
+export function encodePng(width: number, height: number, pixels: Rgb[], scale = 1, gray = false): Uint8Array {
   const w = width * scale;
   const h = height * scale;
-  const raw = new Uint8Array(h * (1 + w * 3));
+  const channels = gray ? 1 : 3;
+  const raw = new Uint8Array(h * (1 + w * channels));
   for (let y = 0; y < h; y++) {
-    const row = y * (1 + w * 3);
+    const row = y * (1 + w * channels);
     for (let x = 0; x < w; x++) {
       const px = pixels[Math.floor(y / scale) * width + Math.floor(x / scale)];
-      raw.set(px, row + 1 + x * 3);
+      if (gray) raw[row + 1 + x] = Math.round(px[0] * 0.3 + px[1] * 0.59 + px[2] * 0.11);
+      else raw.set(px, row + 1 + x * 3);
     }
   }
 
@@ -39,7 +41,7 @@ export function encodePng(width: number, height: number, pixels: Rgb[], scale = 
   const view = new DataView(header.buffer);
   view.setUint32(0, w);
   view.setUint32(4, h);
-  header.set([8, 2, 0, 0, 0], 8);
+  header.set([8, gray ? 0 : 2, 0, 0, 0], 8);
 
   const parts = [
     Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
