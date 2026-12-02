@@ -6,6 +6,7 @@
   "author": "Two Story Robot",
   "type": "module",
   "scripts": {
+    "fire": "node tools/fire.ts",
     "typecheck": "tsc",
     "build": "busy-cli build",
     "app:install": "busy-cli app install",
