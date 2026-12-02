@@ -1,15 +1,36 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { encodeAnim, type Rgb, type Section } from "./anim.ts";
+import {
+  fallingSlot,
+  FLAME_FLOOR,
+  HEIGHT,
+  leaning,
+  LOG_SIZES,
+  logPixels,
+  noise2,
+  settled,
+  SLOTS,
+  stackLogs,
+  STACKS,
+  WIDTH,
+  type Log,
+  type Rgb,
+  type Stack,
+} from "../src/hearth.ts";
+import { fireSection, LEVELS, settleSection } from "../src/sections.ts";
+import { encodeAnim, type Section } from "./anim.ts";
 import { encodePng } from "./png.ts";
 
-export const WIDTH = 40;
-export const HEIGHT = 16;
 const FPS = 10;
-const LOOP = 24;
-const SCROLL_PERIOD = 5;
+const LOOP = 16;
+const SCROLL_PERIOD = 4;
 
 const BLACK: Rgb = [0, 0, 0];
+const CHAR: Rgb = [34, 22, 16];
+const ASH: Rgb = [92, 86, 80];
+const ASH_DARK: Rgb = [58, 54, 50];
+const STONE: Rgb = [46, 42, 40];
+const STONE_LIGHT: Rgb = [62, 57, 53];
 
 const FLAME: [number, Rgb][] = [
   [0.16, [70, 6, 0]],
@@ -20,48 +41,29 @@ const FLAME: [number, Rgb][] = [
   [0.92, [255, 240, 160]],
 ];
 
-const BARK_TOP: Rgb = [112, 72, 40];
-const BARK_MID: Rgb = [76, 46, 24];
-const BARK_LOW: Rgb = [46, 28, 14];
-const BARK_KNOT: Rgb = [36, 22, 10];
-const RING_RIM: Rgb = [138, 96, 56];
-const RING_CORE: Rgb = [214, 172, 112];
-const CHAR: Rgb = [34, 22, 16];
-const ASH: Rgb = [70, 64, 60];
-
-interface Log {
-  x0: number;
-  x1: number;
-  y: number;
-  cap: "left" | "right";
-}
-
-const LOGS: Log[] = [
-  { x0: 5, x1: 33, y: 13, cap: "right" },
-  { x0: 2, x1: 18, y: 10, cap: "left" },
-  { x0: 20, x1: 37, y: 10, cap: "right" },
-];
-
 interface Fire {
-  logs: number;
+  stack: Stack;
+  size: number;
   height: number;
   strength: number;
   glow: number;
-  char: number;
   sparks: number;
+  char?: number;
   smoke?: number;
-  drop?: number;
+  ash?: number;
 }
 
-function hash(x: number, y: number, seed = 0) {
-  let h = (x * 374761393 + y * 668265263 + seed * 982451653) | 0;
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+interface Placed {
+  log: Log;
+  seed: number;
 }
 
-function lattice(x: number, y: number, period: number, seed: number) {
-  return hash(x, ((y % period) + period) % period, seed);
-}
+const INTENSITY: Omit<Fire, "stack" | "size">[] = [
+  { height: 2.5, strength: 0.5, glow: 0.55, sparks: 0 },
+  { height: 6, strength: 0.72, glow: 0.7, sparks: 1 },
+  { height: 9, strength: 0.88, glow: 0.85, sparks: 2 },
+  { height: 13, strength: 1.08, glow: 1, sparks: 5 },
+];
 
 function smooth(t: number) {
   return t * t * (3 - 2 * t);
@@ -70,12 +72,13 @@ function smooth(t: number) {
 function noise(x: number, y: number, period: number, seed: number) {
   const xi = Math.floor(x);
   const yi = Math.floor(y);
+  const wrap = (v: number) => ((v % period) + period) % period;
   const tx = smooth(x - xi);
   const ty = smooth(y - yi);
-  const a = lattice(xi, yi, period, seed);
-  const b = lattice(xi + 1, yi, period, seed);
-  const c = lattice(xi, yi + 1, period, seed);
-  const d = lattice(xi + 1, yi + 1, period, seed);
+  const a = noise2(xi, wrap(yi), seed);
+  const b = noise2(xi + 1, wrap(yi), seed);
+  const c = noise2(xi, wrap(yi + 1), seed);
+  const d = noise2(xi + 1, wrap(yi + 1), seed);
   return (a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty;
 }
 
@@ -100,183 +103,189 @@ function flameColor(heat: number): Rgb | null {
   return color;
 }
 
-function pileTop(logs: Log[], x: number) {
-  let top = HEIGHT;
-  for (const log of logs) if (x >= log.x0 && x <= log.x1) top = Math.min(top, log.y);
-  return top;
+function pile(fire: Fire): Placed[] {
+  const seeds = [0, ...leaning(fire.stack)];
+  return stackLogs(fire.stack, fire.size).map((log, i) => ({ log, seed: seeds[i] }));
 }
 
-function drawLog(px: Rgb[], log: Log, index: number, fire: Fire, phase: number, dy = 0) {
-  for (let x = log.x0; x <= log.x1; x++) {
-    for (let row = 0; row < 3; row++) {
-      const y = log.y + row + dy;
-      if (y < 0 || y >= HEIGHT) continue;
-      const end = log.cap === "right" ? x === log.x1 : x === log.x0;
-      const rim = log.cap === "right" ? x === log.x1 - 1 : x === log.x0 + 1;
+class Canvas {
+  px: Rgb[] = Array.from({ length: WIDTH * HEIGHT }, () => BLACK);
 
-      let color: Rgb;
-      if (end) color = row === 1 ? RING_CORE : RING_RIM;
-      else if (rim && row !== 1) color = BARK_LOW;
-      else color = row === 0 ? BARK_TOP : row === 1 ? BARK_MID : BARK_LOW;
-      if (!end && hash(x, row, index + 7) < 0.14) color = BARK_KNOT;
+  set(x: number, y: number, color: Rgb) {
+    if (x >= 0 && x < WIDTH && y >= 0 && y < HEIGHT) this.px[y * WIDTH + x] = color;
+  }
 
-      if (!end) {
-        const charred = row === 0 ? fire.char : fire.char * 0.6;
-        color = mix(color, CHAR, charred);
-        if (row === 0 && fire.glow > 0) {
-          const flicker = turbulence(x, 3, phase);
-          const ember = hash(x, index, 3) < 0.3;
-          if (ember) color = mix(color, flicker > 0.5 ? [255, 120, 20] : [190, 40, 0], fire.glow * (0.4 + flicker));
-          else color = mix(color, [150, 60, 20], fire.glow * 0.2);
-        }
-      } else {
-        color = mix(color, [200, 110, 50], fire.glow * 0.3);
-      }
-      px[y * WIDTH + x] = color;
-    }
+  get(x: number, y: number) {
+    return this.px[y * WIDTH + x];
   }
 }
 
-function sparks(px: Rgb[], fire: Fire, frame: number, logs: Log[]) {
-  for (let i = 0; i < fire.sparks; i++) {
-    const offset = Math.floor(hash(i, 1, 11) * LOOP);
-    const age = (frame + offset) % LOOP;
-    const life = 8;
-    if (age >= life) continue;
-    const x0 = 8 + Math.floor(hash(i, 2, 11) * 24);
-    const x = x0 + Math.round(Math.sin((age + i) * 0.9) * 1.2);
-    const y = pileTop(logs, x0) - 2 - Math.floor(age * 1.6);
-    if (y < 0 || x < 0 || x >= WIDTH) continue;
-    px[y * WIDTH + x] = age < 3 ? [255, 230, 140] : age < 6 ? [255, 150, 30] : [170, 50, 0];
+function hearth(canvas: Canvas) {
+  for (let x = 4; x <= 67; x++) {
+    if ((x - 4) % 8 === 7) continue;
+    canvas.set(x, HEIGHT - 1, noise2(Math.floor((x - 4) / 8), 0, 9) < 0.5 ? STONE : STONE_LIGHT);
   }
 }
 
-function smoke(px: Rgb[], amount: number, frame: number) {
-  for (let i = 0; i < 6; i++) {
-    const start = Math.floor(hash(i, 4, 5) * 10);
-    const age = frame - start;
-    if (age < 0 || age > 12) continue;
-    const x = 10 + Math.floor(hash(i, 5, 5) * 20) + Math.round(Math.sin(age * 0.7 + i) * 1.5);
-    const y = 9 - Math.floor(age * 0.8);
-    if (y < 0 || y >= HEIGHT || x < 0 || x >= WIDTH) continue;
-    const fade = (1 - age / 12) * amount;
-    px[y * WIDTH + x] = mix(BLACK, [110, 104, 98], fade);
-  }
-}
-
-function render(fire: Fire, frame: number): Rgb[] {
-  const px: Rgb[] = Array.from({ length: WIDTH * HEIGHT }, () => BLACK);
-  const phase = (frame % LOOP) / LOOP;
-  const logs = LOGS.slice(0, fire.logs);
-  const resting = fire.drop === undefined ? logs : logs.slice(0, -1);
-
-  const left = Math.min(...resting.map((l) => l.x0)) + 2;
-  const right = Math.max(...resting.map((l) => l.x1)) - 2;
-
-  for (let x = 0; x < WIDTH; x++) {
-    if (x < left - 2 || x > right + 2 || fire.height <= 0) continue;
+function flames(canvas: Canvas, fire: Fire, logs: Placed[], phase: number) {
+  if (fire.height <= 0 || logs.length === 0) return;
+  const left = Math.min(...logs.map((p) => p.log.x0)) + 2;
+  const right = Math.max(...logs.map((p) => p.log.x1)) - 2;
+  const floor = fire.size === 1 && fire.stack === "1" ? FLAME_FLOOR + 1 : FLAME_FLOOR;
+  for (let x = left - 2; x <= right + 2; x++) {
     const span = Math.max(0, Math.min(1, (x - left + 2) / (right - left + 4)));
-    const base = Math.pow(Math.sin(Math.PI * span), 0.7) * fire.strength;
-    const top = Math.min(pileTop(resting, x - 1), pileTop(resting, x), pileTop(resting, x + 1));
-    for (let y = 0; y < top; y++) {
-      const d = (top - y) / fire.height;
+    const base = Math.pow(Math.sin(Math.PI * span), 0.8) * fire.strength;
+    for (let y = 0; y < floor; y++) {
+      const d = (floor - y) / fire.height;
       if (d > 1.3) continue;
       const t = turbulence(x, y, phase);
-      const heat = base * (1.1 - d) + (t - 0.5) * (0.4 + d * 0.8) - 0.04;
-      const color = flameColor(heat);
-      if (color) px[y * WIDTH + x] = color;
+      const color = flameColor(base * (1.1 - d) + (t - 0.5) * (0.4 + d * 0.8) - 0.04);
+      if (color) canvas.set(x, y, color);
     }
   }
-
-  resting.forEach((log, i) => drawLog(px, log, i, fire, phase));
-  if (fire.drop !== undefined) {
-    const log = logs[logs.length - 1];
-    drawLog(px, log, logs.length - 1, { ...fire, glow: 0, char: 0 }, phase, fire.drop);
-  }
-
-  for (let x = 0; x < WIDTH; x++) {
-    const top = pileTop(resting, x);
-    if (fire.height <= 0 || x < left || x > right || top >= HEIGHT) continue;
-    const t = turbulence(x, top - 1, phase);
-    const y = top - 1;
-    if (px[y * WIDTH + x] === BLACK && fire.glow > 0.2 && t > 0.45) px[y * WIDTH + x] = mix(BLACK, [200, 50, 0], fire.glow);
-  }
-
-  sparks(px, fire, frame, logs);
-  if (fire.smoke) smoke(px, fire.smoke, frame);
-  return px;
 }
 
-const LEVELS: Record<number, Fire> = {
-  1: { logs: 1, height: 7, strength: 0.75, glow: 0.7, char: 0.5, sparks: 1 },
-  2: { logs: 2, height: 9, strength: 0.88, glow: 0.8, char: 0.45, sparks: 2 },
-  3: { logs: 3, height: 10, strength: 1, glow: 0.9, char: 0.4, sparks: 3 },
-};
-
-function rest(logs: number): Fire {
-  return { logs, height: 3.5, strength: 0.5, glow: 0.45, char: 0.3, sparks: 0 };
+function drawLogs(canvas: Canvas, fire: Fire, logs: Placed[], phase: number) {
+  logs.forEach(({ log, seed }, i) => {
+    const burning = i === 0 && seed === 0;
+    const char = fire.char ?? (burning ? [0.8, 0.8, 0.55, 0.3][fire.size] : 0.12);
+    for (const p of logPixels(log, seed + 7)) {
+      let color = p.end ? p.color : mix(p.color, CHAR, p.row === 0 ? char : char * 0.6);
+      if (fire.glow > 0 && !p.end) {
+        const flicker = turbulence(p.x, 3 + i, phase);
+        const ember = noise2(p.x, p.row + i * 5, 3) < (burning ? 0.32 + (3 - fire.size) * 0.15 : 0.12);
+        const lit = burning ? p.row === 0 || fire.size === 1 : p.row === log.thickness - 1;
+        if (ember && lit) color = mix(color, flicker > 0.5 ? [255, 120, 20] : [190, 40, 0], fire.glow * (0.4 + flicker));
+        else if (lit) color = mix(color, [150, 60, 20], fire.glow * 0.25);
+      } else if (fire.glow > 0) {
+        color = mix(color, [200, 110, 50], fire.glow * 0.25);
+      }
+      canvas.set(p.x, p.y, color);
+    }
+  });
 }
 
-const EMBERS: Fire = { logs: 1, height: 4, strength: 0.55, glow: 0.85, char: 0.55, sparks: 1 };
-const DARK: Fire = { ...EMBERS, height: 0, strength: 0, glow: 0, char: 0.6, sparks: 0 };
+function sparks(canvas: Canvas, fire: Fire, frame: number) {
+  for (let i = 0; i < fire.sparks; i++) {
+    const offset = Math.floor(noise2(i, 1, 11) * LOOP);
+    const age = (frame + offset) % LOOP;
+    if (age >= 8) continue;
+    const x = 16 + Math.floor(noise2(i, 2, 11) * 40) + Math.round(Math.sin((age + i) * 0.9) * 1.2);
+    const y = 5 - Math.floor(age * 1.2);
+    if (y < 0 || x < 0 || x >= WIDTH || canvas.get(x, y) !== BLACK) continue;
+    canvas.set(x, y, age < 3 ? [255, 230, 140] : age < 6 ? [255, 150, 30] : [170, 50, 0]);
+  }
+}
 
-function lerpFire(a: Fire, b: Fire, t: number): Fire {
-  const k = Math.max(0, Math.min(1, t));
-  const n = (x: number, y: number) => x + (y - x) * k;
-  return {
-    logs: b.logs,
-    height: n(a.height, b.height),
-    strength: n(a.strength, b.strength),
-    glow: n(a.glow, b.glow),
-    char: n(a.char, b.char),
-    sparks: Math.round(n(a.sparks, b.sparks)),
-  };
+function smoke(canvas: Canvas, amount: number, frame: number, wisps: number, loop: number) {
+  for (let i = 0; i < wisps; i++) {
+    const start = Math.floor(noise2(i, 4, 5) * loop);
+    const age = (frame - start + loop) % loop;
+    if (age > 12) continue;
+    const x = 26 + Math.floor(noise2(i, 5, 5) * 20) + Math.round(Math.sin(age * 0.7 + i) * 1.5);
+    const y = 11 - Math.floor(age * 0.9);
+    canvas.set(x, y, mix(BLACK, [110, 104, 98], (1 - age / 12) * amount));
+  }
+}
+
+function ashMound(canvas: Canvas, amount: number) {
+  for (let x = 24; x <= 48; x++) {
+    const h = Math.round(2 * Math.sin((Math.PI * (x - 24)) / 24));
+    for (let y = HEIGHT - 1 - h; y < HEIGHT - 1; y++) {
+      canvas.set(x, y, mix(BLACK, noise2(x, y, 13) < 0.5 ? ASH : ASH_DARK, amount));
+    }
+  }
+}
+
+function render(fire: Fire, frame: number, logs = pile(fire)): Rgb[] {
+  const canvas = new Canvas();
+  const phase = (((frame % LOOP) + LOOP) % LOOP) / LOOP;
+  hearth(canvas);
+  if (fire.ash) ashMound(canvas, fire.ash);
+  flames(canvas, fire, logs, phase);
+  drawLogs(canvas, fire, logs, phase);
+  sparks(canvas, fire, frame);
+  if (fire.smoke) smoke(canvas, fire.smoke, frame, 6, LOOP);
+  return canvas.px;
 }
 
 function loop(fire: Fire): Rgb[][] {
   return Array.from({ length: LOOP }, (_, f) => render(fire, f));
 }
 
-function lead(length: number, at: (k: number) => Fire): Rgb[][] {
-  return Array.from({ length }, (_, k) => render(at(k / (length - 1)), k - length + LOOP));
+function lerp(a: number, b: number, t: number) {
+  return a + (b - a) * Math.max(0, Math.min(1, t));
 }
 
-function flare(logs: number): Rgb[][] {
-  const target = LEVELS[logs];
-  const peak: Fire = { ...target, height: 16, strength: 1.35, glow: 1, sparks: 6 };
-  return lead(12, (t) => (t < 0.25 ? lerpFire(rest(logs), peak, t / 0.25) : lerpFire(peak, target, (t - 0.25) / 0.75)));
-}
-
-function add(logs: number): Rgb[][] {
-  const before = LEVELS[logs - 1];
-  const target = LEVELS[logs];
-  const fall = [-12, -8, -4, -1, 0];
-  return lead(16, (t) => {
-    const k = Math.round(t * 15);
-    if (k < fall.length) return { ...before, logs, drop: fall[k], sparks: 0 };
-    if (k < 8) return { ...lerpFire(before, target, 0), logs, strength: before.strength * 0.7, height: before.height * 0.6, sparks: 5 };
-    return lerpFire({ ...before, height: before.height * 0.6 }, target, (k - 8) / 7);
+function settle(from: Stack): Rgb[][] {
+  const slot = fallingSlot(from);
+  const start = SLOTS[slot];
+  const bed = SLOTS[0];
+  const fire: Fire = { stack: settled(from), size: LOG_SIZES, ...INTENSITY[2], sparks: 6 };
+  const staying = leaning(from)
+    .filter((s) => s !== slot)
+    .map((s) => ({ log: SLOTS[s], seed: s }));
+  const frames = 8;
+  return Array.from({ length: frames }, (_, k) => {
+    const t = smooth(k / (frames - 1));
+    const at = (a: number, b: number) => Math.round(lerp(a, b, t));
+    const falling: Log = {
+      ...start,
+      x0: at(start.x0, bed.x0),
+      x1: at(start.x1, bed.x1),
+      yLeft: at(start.yLeft, bed.yLeft),
+      yRight: at(start.yRight, bed.yRight),
+    };
+    return render(fire, k - frames + LOOP, [{ log: falling, seed: slot }, ...staying]);
   });
 }
 
 function out(): Rgb[][] {
+  const start: Fire = { stack: "1", size: 1, ...INTENSITY[0] };
   return Array.from({ length: 24 }, (_, k) => {
-    const t = Math.min(1, k / 10);
-    return render({ ...lerpFire(EMBERS, DARK, t), smoke: k < 22 ? 1 : 0 }, k);
+    const t = k / 14;
+    return render(
+      {
+        ...start,
+        height: lerp(start.height, 0, t),
+        strength: lerp(start.strength, 0, t),
+        glow: lerp(start.glow, 0, t),
+        sparks: 0,
+        char: 0.9,
+        smoke: 1,
+        ash: Math.min(1, t),
+      },
+      k,
+      t < 1 ? pile(start) : [],
+    );
+  });
+}
+
+function ash(): Rgb[][] {
+  return Array.from({ length: 32 }, (_, k) => {
+    const canvas = new Canvas();
+    hearth(canvas);
+    ashMound(canvas, 1);
+    if (noise2(Math.floor(k / 4), 0, 21) < 0.25) canvas.set(30 + (k % 12), 13, [120, 30, 0]);
+    smoke(canvas, 0.6, k, 2, 32);
+    return canvas.px;
   });
 }
 
 export function sections(): Section[] {
   const list: Section[] = [];
-  for (const n of [1, 2, 3]) {
-    list.push({ name: `burn-${n}`, frames: loop(LEVELS[n]) });
-    list.push({ name: `rest-${n}`, frames: loop(rest(n)) });
-    list.push({ name: `flare-${n}`, frames: flare(n) });
-    if (n > 1) list.push({ name: `add-${n}`, frames: add(n) });
+  for (const stack of STACKS) {
+    for (let size = 1; size <= LOG_SIZES; size++) {
+      for (let level = 0; level < LEVELS; level++) {
+        list.push({ name: fireSection(stack, size, level), frames: loop({ stack, size, ...INTENSITY[level] }) });
+      }
+    }
   }
-  list.push({ name: "embers", frames: loop(EMBERS) });
+  for (const from of ["3", "2l", "2r"] as Stack[]) list.push({ name: settleSection(from), frames: settle(from) });
+  const unlit: Fire = { stack: "3", size: LOG_SIZES, height: 0, strength: 0, glow: 0, sparks: 0, char: 0 };
+  list.push({ name: "laid", frames: [render(unlit, 0)] });
   list.push({ name: "out", frames: out() });
-  list.push({ name: "dark", frames: [render(DARK, 0)] });
+  list.push({ name: "ash", frames: ash() });
   return list;
 }
 
