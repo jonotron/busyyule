@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   burningLog,
+  stackedColumns,
   COAL_ROW,
   ember,
   isSeam,
@@ -132,10 +133,12 @@ class Fire {
     if (scene.coals) {
       for (let x = scene.coals[0]; x <= scene.coals[1]; x++) inject(x, COAL_ROW, scene.heat.coal);
     }
-    for (const placed of scene.logs) {
+    const stacked = stackedColumns(scene.logs.map((p) => p.log));
+    for (const [index, placed] of scene.logs.entries()) {
       if (placed.burn <= 0) continue;
       for (const p of logPixels(placed.log, placed.seed)) {
         if (p.row !== 0) continue;
+        if (index > 0 && stacked[p.x] < 2) continue;
         const spot = hotSpot(p.x, this.t);
         inject(p.x, p.y - 1, scene.heat.emit * placed.burn * (0.35 + 0.9 * spot * spot));
       }

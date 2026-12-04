@@ -113,11 +113,12 @@ function main(): void {
     const stages = emberSlots.map((slot) =>
       slot < logs && added[slot] !== undefined ? stageFor(Date.now() - added[slot], logLength) : 0,
     );
-    const key = `${stages.join("")}${level}`;
+    const size = pileFor(fuel()).size;
+    const key = `${stages.join("")}${level}${logs}${size}`;
     if (key === shownEmbers && !force) return [];
     shownEmbers = key;
     return emberSlots.map((slot, i) =>
-      overlay(`embers-${slot}`, 2, stages[i] > 0 ? embers(slot, stages[i], level) : null),
+      overlay(`embers-${slot}`, 2, stages[i] > 0 ? embers(slot, stages[i], level, logs, size) : null),
     );
   }
 

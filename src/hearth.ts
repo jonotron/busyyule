@@ -46,6 +46,14 @@ export function pileLogs(logs: number, size: number): Log[] {
   return [burningLog(size), ...SLOTS.slice(1, logs)];
 }
 
+export function stackedColumns(logs: Log[]) {
+  const count = new Array<number>(WIDTH).fill(0);
+  for (const log of logs) {
+    for (let x = Math.max(0, log.x0); x <= Math.min(WIDTH - 1, log.x1); x++) count[x]++;
+  }
+  return count;
+}
+
 export function logTop(log: Log, x: number) {
   const span = log.x1 - log.x0;
   return log.yLeft + Math.round(((x - log.x0) * (log.yRight - log.yLeft)) / (span || 1));
