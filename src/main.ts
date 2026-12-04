@@ -41,6 +41,7 @@ const POKER_IDLE_MS = 3000;
 const FIRE = "animations/fire.anim";
 const SETTLE_MS = 100;
 const CRACKLE_CLIPS = 6;
+const CRACKLE_CLIP_MS = 150;
 const CRACKLE_GAP_MS = [9000, 6000, 3500, 2000];
 const PAUSED_OPACITY = 45;
 const LIT_HEAT = 0.65;
@@ -97,6 +98,7 @@ function main(): void {
   let settling: ReturnType<typeof setTimeout> | undefined;
   let crackleOn = true;
   let crackleTimer: ReturnType<typeof setTimeout> | undefined;
+  let crackledAt = 0;
   let pausedAt = 0;
   let shownEmbers = "";
 
@@ -203,6 +205,7 @@ function main(): void {
     crackleTimer = undefined;
     if (!crackleOn || mode !== "burning") return;
     const clip = Math.floor(Math.random() * CRACKLE_CLIPS);
+    crackledAt = Date.now();
     device.AudioPlay({ application_name: APP, path: `sounds/crackle-${clip}.snd` }).catch(() => undefined);
     const gap = CRACKLE_GAP_MS[levelFor(heat)];
     crackleTimer = setTimeout(crackle, gap * (0.4 + Math.random() * 1.2));
@@ -212,7 +215,7 @@ function main(): void {
     if (crackleTimer === undefined) return;
     clearTimeout(crackleTimer);
     crackleTimer = undefined;
-    device.AudioStop().catch(() => undefined);
+    if (Date.now() - crackledAt < CRACKLE_CLIP_MS) device.AudioStop().catch(() => undefined);
   }
 
   function stopTimers() {
