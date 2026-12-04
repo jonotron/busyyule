@@ -2,7 +2,6 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   COAL_ROW,
-  FLAME_DEPTH,
   HEIGHT,
   LOG_SIZES,
   logPixels,
@@ -177,22 +176,57 @@ function hearth(px: Rgb[]) {
   }
 }
 
-function drawLogs(px: Rgb[], logs: Placed[], heat: Float32Array, mask?: Set<number>) {
-  for (const { log, seed, burn, char } of logs) {
+const EMBER: [number, Rgb][] = [
+  [0, [52, 14, 4]],
+  [0.3, [120, 26, 0]],
+  [0.6, [196, 56, 0]],
+  [0.85, [240, 108, 16]],
+  [1, [255, 150, 40]],
+];
+
+function ember(glow: number): Rgb {
+  for (let k = 1; k < EMBER.length; k++) {
+    const [t1, c1] = EMBER[k];
+    const [t0, c0] = EMBER[k - 1];
+    if (glow <= t1) return mix(c0, c1, (glow - t0) / (t1 - t0));
+  }
+  return EMBER[EMBER.length - 1][1];
+}
+
+function warmth(heat: Float32Array, x: number, y: number) {
+  let sum = 0;
+  let n = 0;
+  for (let dx = -2; dx <= 2; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      const xx = x + dx;
+      const yy = y + dy;
+      if (xx < 0 || xx >= WIDTH || yy < 0 || yy >= HEIGHT) continue;
+      sum += heat[yy * WIDTH + xx];
+      n++;
+    }
+  }
+  return n ? sum / n : 0;
+}
+
+function drawLogs(px: Rgb[], logs: Placed[], heat: Float32Array) {
+  for (const { log, seed, burn, char } of [...logs].sort((a, b) => a.log.depth - b.log.depth)) {
     for (const p of logPixels(log, seed)) {
-      const i = p.y * WIDTH + p.x;
       if (p.y < 0 || p.y >= HEIGHT || p.x < 0 || p.x >= WIDTH) continue;
-      let color = p.end ? p.color : mix(p.color, CHAR, p.row === 0 ? char : char * 0.7);
-      const h = heat[i];
-      if (burn > 0 && !p.end) {
-        const crack = p.row > 0 && noise2(Math.floor((p.x + p.row * 3) / 2), p.row + seed * 4, 3) < 0.1 + char * 0.3;
-        if (crack) color = mix(color, h > 0.5 ? [255, 140, 30] : [200, 44, 0], Math.min(1, h * 1.4) * burn);
-        else if (p.row === log.thickness - 1) color = mix(color, [170, 70, 20], h * 0.5 * burn);
-      } else if (burn > 0) {
-        color = mix(color, [210, 120, 60], h * 0.4);
+      let color = p.end ? p.color : mix(p.color, CHAR, p.row === 0 ? char : char * 0.75);
+      if (burn > 0) {
+        const glow = Math.min(1, warmth(heat, p.x, p.y) * 2) * burn;
+        if (p.end) {
+          color = mix(color, [150, 60, 20], glow * 0.5);
+        } else {
+          const along = Math.floor((p.x + seed * 7 + p.row * 3) / 4);
+          const seam = p.row > 0 && noise2(along, p.row, seed + 5) < 0.12 + char * 0.38;
+          const edge = p.row === log.thickness - 1;
+          if (seam) color = mix(color, ember(Math.min(1, 0.2 + glow)), 0.5 + 0.5 * char);
+          else if (edge) color = mix(color, ember(glow * 0.7), 0.5 * burn);
+          else color = mix(color, [70, 18, 4], glow * 0.25);
+        }
       }
-      px[i] = color;
-      mask?.add(i);
+      px[p.y * WIDTH + p.x] = color;
     }
   }
 }
@@ -210,12 +244,7 @@ function render(scene: Scene, heat: Float32Array, frame: number): Rgb[] {
     }
   }
 
-  const behind = scene.logs.filter((p) => p.log.depth < FLAME_DEPTH);
-  const front = scene.logs.filter((p) => p.log.depth >= FLAME_DEPTH);
-  const back = new Set<number>();
-  drawLogs(px, behind, heat, back);
   for (let i = 0; i < WIDTH * HEIGHT; i++) {
-    if (back.has(i) && heat[i] < 0.45) continue;
     const color = flameColor(heat[i]);
     if (color) px[i] = color;
   }
@@ -228,7 +257,7 @@ function render(scene: Scene, heat: Float32Array, frame: number): Rgb[] {
     }
   }
 
-  drawLogs(px, front, heat);
+  drawLogs(px, scene.logs, heat);
 
   for (let s = 0; s < scene.heat.sparks; s++) {
     const age = (frame + Math.floor(noise2(s, 1, 11) * LOOP)) % LOOP;
@@ -251,7 +280,7 @@ function render(scene: Scene, heat: Float32Array, frame: number): Rgb[] {
   return px;
 }
 
-const CHAR_BY_SIZE = [1, 0.85, 0.65, 0.45, 0.25];
+const CHAR_BY_SIZE = [1, 0.95, 0.8, 0.65, 0.45];
 
 function placed(logs: Log[], burns: number[], chars: number[], seeds = logs.map((_, i) => i)): Placed[] {
   return logs.map((log, i) => ({ log, seed: seeds[i], burn: burns[i], char: chars[i] }));
@@ -267,7 +296,7 @@ function burningScene(logs: number, size: number, level: number): Scene {
     logs: placed(
       pile,
       pile.map((_, i) => (i === 0 ? 1 : 0.4)),
-      pile.map((_, i) => (i === 0 ? CHAR_BY_SIZE[size] : 0.15)),
+      pile.map((_, i) => (i === 0 ? CHAR_BY_SIZE[size] : 0.3)),
     ),
     heat: LEVEL_HEAT[level],
     coals: coalsUnder(SLOTS[0]),
@@ -286,7 +315,7 @@ function catching(logs: number, size: number, seed: number): Rgb[][] {
     return {
       ...base,
       logs: base.logs.map((p, i) =>
-        i === logs - 1 ? { ...p, burn: lerp(0, 0.4, t * 1.5), char: lerp(0, 0.15, t) } : p,
+        i === logs - 1 ? { ...p, burn: lerp(0, 0.4, t * 1.5), char: lerp(0, 0.3, t) } : p,
       ),
       heat: { ...LEVEL_HEAT[3], emit: lerp(0.8, 1, Math.sin(Math.PI * t)), sparks: 6 },
     };
@@ -307,7 +336,7 @@ function settling(logs: number, seed: number): Rgb[][] {
       logs: placed(
         [falling, ...resting],
         [0.8, ...resting.map(() => 0.4)],
-        [0.15, ...resting.map(() => 0.15)],
+        [0.3, ...resting.map(() => 0.3)],
         [logs - 1, ...resting.map((_, i) => i + 1)],
       ),
       heat: { ...LEVEL_HEAT[2], sparks: 6 },

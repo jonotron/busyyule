@@ -17,8 +17,6 @@ export interface Log {
   depth: number;
 }
 
-export const FLAME_DEPTH = 1.5;
-
 export const SLOTS: Log[] = [
   { x0: 16, x1: 52, yLeft: 10, yRight: 10, thickness: 4, cap: "right", depth: 2 },
   { x0: 8, x1: 38, yLeft: 10, yRight: 6, thickness: 3, cap: "left", depth: 0 },
