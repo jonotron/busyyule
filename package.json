@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "description": "A pixel yule log that burns down as you focus",
-  "author": "Two Story Robot",
+  "author": "Jonathan Bowers",
   "type": "module",
   "scripts": {
     "assets": "node tools/fire.ts && node tools/crackle.ts && node tools/icons.ts",

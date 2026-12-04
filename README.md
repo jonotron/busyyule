@@ -23,7 +23,7 @@ The log burn time (1, 5, 10, 15, 20 or 30 minutes) and the crackling sound are i
 
 ```sh
 npm install
-npm run build         # dist/com.twostoryrobot.yulelog.tgz
+npm run build         # dist/ca.jonotron.busyyule.tgz
 npm run app:install   # install it on a BUSY Bar connected over USB
 npm run app:run
 ```
