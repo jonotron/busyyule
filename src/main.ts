@@ -1,5 +1,6 @@
 import { device } from "@shared/device";
 import { MAX_LOGS, START_LOGS } from "./hearth.ts";
+import { embers, stageFor } from "./embers.ts";
 import { incomingLog, STEPS } from "./incoming.ts";
 import { ENTER_STEPS, nextSpot, poker, TIP_Y, type PokerPose } from "./poker.ts";
 import { APP, Screen } from "./screen.ts";
@@ -62,6 +63,9 @@ function main(): void {
   let spot = 36;
   let sparkFrames: (Sprite | null)[] = [];
   let sparkTimer: ReturnType<typeof setTimeout> | undefined;
+  let added: number[] = [];
+  let pausedAt = 0;
+  let shownEmbers = "";
 
   const left = () => (mode === "burning" ? Math.max(0, endsAt - Date.now()) : remaining);
   const fuel = () => fuelLeft(left(), logLength);
@@ -89,6 +93,19 @@ function main(): void {
   const incoming = (s: Sprite | null) => overlay("incoming", 5, s);
   const pokerEl = (pose: PokerPose | null) => overlay("poker", 6, pose ? poker(pose, spot) : null);
   const sparksEl = (s: Sprite | null) => overlay("sparks", 7, s);
+  const emberSlots = [1, 2, 3];
+
+  function emberElements(level: number, force = false) {
+    const stages = emberSlots.map((slot) =>
+      slot < logs && added[slot] !== undefined ? stageFor(Date.now() - added[slot], logLength) : 0,
+    );
+    const key = `${stages.join("")}${level}`;
+    if (key === shownEmbers && !force) return [];
+    shownEmbers = key;
+    return emberSlots.map((slot, i) =>
+      overlay(`embers-${slot}`, 2, stages[i] > 0 ? embers(slot, stages[i], level) : null),
+    );
+  }
 
   function burningSection(level = levelFor(heat)) {
     return fireSection(logs, pileFor(fuel()).size, level);
@@ -96,9 +113,13 @@ function main(): void {
 
   function showFire(queued = false) {
     const section = burningSection();
-    if (section === shown) return;
+    const glowing = emberElements(levelFor(heat));
+    if (section === shown) {
+      if (glowing.length) screen.draw(glowing);
+      return;
+    }
     shown = section;
-    screen.draw([fire(section, true, queued)]);
+    screen.draw([fire(section, true, queued), ...glowing]);
   }
 
   function stopSlide() {
@@ -132,11 +153,14 @@ function main(): void {
     heat = 0;
     step = 0;
     shown = "laid";
+    added = [];
     stopTimers();
-    screen.draw([fire("laid"), ...hidden()]);
+    screen.draw([fire("laid"), ...hidden(), ...emberElements(0, true)]);
   }
 
   function burn(startHeat: number) {
+    if (mode === "ready") added = [Date.now(), Date.now()];
+    else if (mode === "paused") added = added.map((t) => t + Date.now() - pausedAt);
     mode = "burning";
     endsAt = Date.now() + remaining;
     heat = Math.max(heat, startHeat);
@@ -148,10 +172,11 @@ function main(): void {
   function pause() {
     remaining = left();
     mode = "paused";
+    pausedAt = Date.now();
     stopTimers();
     step = 0;
     shown = "paused";
-    screen.draw([fire(burningSection(0), true, false, PAUSED_OPACITY), ...hidden()]);
+    screen.draw([fire(burningSection(0), true, false, PAUSED_OPACITY), ...hidden(), ...emberElements(0, true)]);
   }
 
   function burnOut() {
@@ -161,7 +186,8 @@ function main(): void {
     shown = "ash";
     stopTimers();
     step = 0;
-    screen.draw([fire("out", false), ...hidden()], { seal: true });
+    added = [];
+    screen.draw([fire("out", false), ...hidden(), ...emberElements(0, true)], { seal: true });
     screen.draw([fire("ash", true, true)]);
     device.AudioPlay({ application_name: APP, path: "sounds/done.snd" }).catch(() => undefined);
   }
@@ -175,8 +201,10 @@ function main(): void {
       return;
     }
     if (pileFor(fuel()).logs < logs) {
-      screen.draw([fire(settleSection(logs), false)], { seal: true });
+      const from = logs;
+      added = [added[logs - 1], ...added.slice(1, logs - 1)];
       logs -= 1;
+      screen.draw([fire(settleSection(from), false), ...emberElements(levelFor(heat), true)], { seal: true });
       shown = "";
     }
     showFire(true);
@@ -256,11 +284,10 @@ function main(): void {
     step = 0;
     const size = pileFor(fuel()).size;
     endsAt += logLength;
+    added[logs] = Date.now();
     logs = Math.min(MAX_LOGS, logs + 1);
     heat = Math.min(1, heat + CATCH_HEAT);
-    screen.draw([incoming(null), fire(catchSection(logs, size), false)], {
-      seal: true,
-    });
+    screen.draw([incoming(null), fire(catchSection(logs, size), false)], { seal: true });
     shown = burningSection();
     screen.draw([fire(shown, true, true)]);
   }

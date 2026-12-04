@@ -88,3 +88,43 @@ export function logPixels(log: Log, seed: number): LogPixel[] {
   }
   return pixels;
 }
+
+export function mix(a: Rgb, b: Rgb, t: number): Rgb {
+  const k = Math.max(0, Math.min(1, t));
+  return [
+    Math.round(a[0] + (b[0] - a[0]) * k),
+    Math.round(a[1] + (b[1] - a[1]) * k),
+    Math.round(a[2] + (b[2] - a[2]) * k),
+  ];
+}
+
+const EMBER: [number, Rgb][] = [
+  [0, [52, 14, 4]],
+  [0.3, [120, 26, 0]],
+  [0.6, [196, 56, 0]],
+  [0.85, [240, 108, 16]],
+  [1, [255, 150, 40]],
+];
+
+export function ember(glow: number): Rgb {
+  for (let k = 1; k < EMBER.length; k++) {
+    const [t1, c1] = EMBER[k];
+    const [t0, c0] = EMBER[k - 1];
+    if (glow <= t1) return mix(c0, c1, (glow - t0) / (t1 - t0));
+  }
+  return EMBER[EMBER.length - 1][1];
+}
+
+export function isSeam(log: Log, seed: number, p: LogPixel, char: number) {
+  if (char <= 0 || p.end) return false;
+  const shift = Math.floor(noise2(p.row, seed, 21) * 7);
+  const length = 2 + Math.floor(noise2(p.row, seed, 22) * 4);
+  const along = Math.floor((p.x + shift) / length);
+  const edge = p.row === log.thickness - 1;
+  const roll = noise2(along, p.row, seed + 5);
+  return p.row > 0 && !edge ? roll < 0.03 + char * 0.42 : edge && roll < char * 0.3;
+}
+
+export function seamColor(bark: Rgb, glow: number, char: number) {
+  return mix(bark, ember(Math.min(1, glow * (0.4 + char))), 0.15 + 0.85 * char);
+}

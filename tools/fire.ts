@@ -1,7 +1,12 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
+  burningLog,
   COAL_ROW,
+  ember,
+  isSeam,
+  mix,
+  seamColor,
   HEIGHT,
   LOG_SIZES,
   logPixels,
@@ -78,15 +83,6 @@ function rng(seed: number) {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-function mix(a: Rgb, b: Rgb, t: number): Rgb {
-  const k = Math.max(0, Math.min(1, t));
-  return [
-    Math.round(a[0] + (b[0] - a[0]) * k),
-    Math.round(a[1] + (b[1] - a[1]) * k),
-    Math.round(a[2] + (b[2] - a[2]) * k),
-  ];
 }
 
 function lerp(a: number, b: number, t: number) {
@@ -176,23 +172,6 @@ function hearth(px: Rgb[]) {
   }
 }
 
-const EMBER: [number, Rgb][] = [
-  [0, [52, 14, 4]],
-  [0.3, [120, 26, 0]],
-  [0.6, [196, 56, 0]],
-  [0.85, [240, 108, 16]],
-  [1, [255, 150, 40]],
-];
-
-function ember(glow: number): Rgb {
-  for (let k = 1; k < EMBER.length; k++) {
-    const [t1, c1] = EMBER[k];
-    const [t0, c0] = EMBER[k - 1];
-    if (glow <= t1) return mix(c0, c1, (glow - t0) / (t1 - t0));
-  }
-  return EMBER[EMBER.length - 1][1];
-}
-
 function warmth(heat: Float32Array, x: number, y: number) {
   let sum = 0;
   let n = 0;
@@ -218,14 +197,8 @@ function drawLogs(px: Rgb[], logs: Placed[], heat: Float32Array, mask?: Set<numb
         if (p.end) {
           color = mix(color, [150, 60, 20], glow * 0.5);
         } else {
-          const shift = Math.floor(noise2(p.row, seed, 21) * 7);
-          const length = 2 + Math.floor(noise2(p.row, seed, 22) * 4);
-          const along = Math.floor((p.x + shift) / length);
           const edge = p.row === log.thickness - 1;
-          const inner = p.row > 0 && !edge;
-          const roll = noise2(along, p.row, seed + 5);
-          const seam = inner ? roll < 0.03 + char * 0.42 : edge && roll < char * 0.3;
-          if (seam) color = mix(color, ember(Math.min(1, glow * (0.4 + char))), 0.15 + 0.85 * char);
+          if (isSeam(log, seed, p, char)) color = seamColor(color, glow, char);
           else if (edge) color = mix(color, ember(glow * 0.5), 0.35 * char);
           else color = mix(color, [70, 18, 4], glow * 0.2 * char);
         }
@@ -311,7 +284,7 @@ function placed(logs: Log[], burns: number[], chars: number[], seeds = logs.map(
 }
 
 function coalsUnder(log: Log): [number, number] {
-  return [log.x0 - 3, log.x1 + 3];
+  return [log.x0 - 2, log.x1 + 2];
 }
 
 function burningScene(logs: number, size: number, level: number): Scene {
@@ -320,10 +293,10 @@ function burningScene(logs: number, size: number, level: number): Scene {
     logs: placed(
       pile,
       pile.map((_, i) => (i === 0 ? 1 : 0.4)),
-      pile.map((_, i) => (i === 0 ? CHAR_BY_SIZE[size] : 0.1)),
+      pile.map((_, i) => (i === 0 ? CHAR_BY_SIZE[size] : 0)),
     ),
     heat: LEVEL_HEAT[level],
-    coals: coalsUnder(SLOTS[0]),
+    coals: coalsUnder(burningLog(size)),
   };
 }
 
@@ -338,9 +311,7 @@ function catching(logs: number, size: number, seed: number): Rgb[][] {
     const t = f / (frames - 1);
     return {
       ...base,
-      logs: base.logs.map((p, i) =>
-        i === logs - 1 ? { ...p, burn: lerp(0, 0.4, t * 1.5), char: lerp(0, 0.1, t) } : p,
-      ),
+      logs: base.logs.map((p, i) => (i === logs - 1 ? { ...p, burn: lerp(0, 0.4, t * 1.5), char: 0 } : p)),
       heat: {
         ...LEVEL_HEAT[3],
         emit: lerp(0.8, 1, Math.sin(Math.PI * t)),
@@ -371,7 +342,7 @@ function settling(logs: number, seed: number): Rgb[][] {
       logs: placed(
         [falling, ...resting],
         [0.8, ...resting.map(() => 0.4)],
-        [0.12, ...resting.map(() => 0.1)],
+        [CHAR_BY_SIZE[LOG_SIZES], ...resting.map(() => 0)],
         [logs - 1, ...resting.map((_, i) => i + 1)],
       ),
       heat: { ...LEVEL_HEAT[2], sparks: 6 },
