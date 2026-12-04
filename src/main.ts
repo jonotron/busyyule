@@ -1,25 +1,11 @@
 import { device } from "@shared/device";
 import { MAX_LOGS, START_LOGS } from "./hearth.ts";
 import { incomingLog, STEPS } from "./incoming.ts";
-import {
-  ENTER_STEPS,
-  nextSpot,
-  poker,
-  TIP_Y,
-  type PokerPose,
-} from "./poker.ts";
+import { ENTER_STEPS, nextSpot, poker, TIP_Y, type PokerPose } from "./poker.ts";
 import { APP, Screen } from "./screen.ts";
 import { catchSection, fireSection, settleSection } from "./sections.ts";
 import { SPARK_MS, sparkBurst } from "./sparks.ts";
-import {
-  CATCH_HEAT,
-  canAddLog,
-  cool,
-  fuelLeft,
-  levelFor,
-  pileFor,
-  POKE,
-} from "./session.ts";
+import { CATCH_HEAT, canAddLog, cool, fuelLeft, levelFor, pileFor, POKE } from "./session.ts";
 import { HIDDEN_XPM, type Sprite } from "./xpm.ts";
 
 const MINUTE = 60_000;
@@ -44,9 +30,7 @@ type Mode = "ready" | "burning" | "paused" | "out";
 async function loadLogMinutes(): Promise<number> {
   try {
     const { values } = await device.AppsSettingsGet({ app_id: APP });
-    const minutes = Number(
-      (values as Record<string, unknown> | undefined)?.log_minutes,
-    );
+    const minutes = Number((values as Record<string, unknown> | undefined)?.log_minutes);
     return minutes > 0 ? minutes : DEFAULT_LOG_MINUTES;
   } catch {
     return DEFAULT_LOG_MINUTES;
@@ -79,16 +63,10 @@ function main(): void {
   let sparkFrames: (Sprite | null)[] = [];
   let sparkTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const left = () =>
-    mode === "burning" ? Math.max(0, endsAt - Date.now()) : remaining;
+  const left = () => (mode === "burning" ? Math.max(0, endsAt - Date.now()) : remaining);
   const fuel = () => fuelLeft(left(), logLength);
 
-  const fire = (
-    section: string,
-    loop = true,
-    queued = false,
-    opacity = 100,
-  ) => ({
+  const fire = (section: string, loop = true, queued = false, opacity = 100) => ({
     id: "fire",
     type: "animation" as const,
     path: FIRE,
@@ -109,8 +87,7 @@ function main(): void {
     z_index: z,
   });
   const incoming = (s: Sprite | null) => overlay("incoming", 5, s);
-  const pokerEl = (pose: PokerPose | null) =>
-    overlay("poker", 6, pose ? poker(pose, spot) : null);
+  const pokerEl = (pose: PokerPose | null) => overlay("poker", 6, pose ? poker(pose, spot) : null);
   const sparksEl = (s: Sprite | null) => overlay("sparks", 7, s);
 
   function burningSection(level = levelFor(heat)) {
@@ -174,10 +151,7 @@ function main(): void {
     stopTimers();
     step = 0;
     shown = "paused";
-    screen.draw([
-      fire(burningSection(0), true, false, PAUSED_OPACITY),
-      ...hidden(),
-    ]);
+    screen.draw([fire(burningSection(0), true, false, PAUSED_OPACITY), ...hidden()]);
   }
 
   function burnOut() {
@@ -189,9 +163,7 @@ function main(): void {
     step = 0;
     screen.draw([fire("out", false), ...hidden()], { seal: true });
     screen.draw([fire("ash", true, true)]);
-    device
-      .AudioPlay({ application_name: APP, path: "sounds/done.snd" })
-      .catch(() => undefined);
+    device.AudioPlay({ application_name: APP, path: "sounds/done.snd" }).catch(() => undefined);
   }
 
   function onTick() {
@@ -253,13 +225,8 @@ function main(): void {
         return;
       }
     }
-    drawPoker(
-      pokerPhase === "in" ? { jab: true } : { out: pokerOut / ENTER_STEPS },
-    );
-    pokerTimer = setTimeout(
-      pokerStep,
-      pokerPhase === "in" ? JAB_MS : POKER_STEP_MS,
-    );
+    drawPoker(pokerPhase === "in" ? { jab: true } : { out: pokerOut / ENTER_STEPS });
+    pokerTimer = setTimeout(pokerStep, pokerPhase === "in" ? JAB_MS : POKER_STEP_MS);
   }
 
   function poke() {
@@ -317,8 +284,7 @@ function main(): void {
       return;
     }
     drawIncoming();
-    if (step > 0 && slide === undefined)
-      slide = setInterval(onSlide, SLIDE_BACK_MS);
+    if (step > 0 && slide === undefined) slide = setInterval(onSlide, SLIDE_BACK_MS);
   }
 
   function onStart() {
@@ -351,11 +317,7 @@ function main(): void {
     }
   });
 
-  start().catch((err) =>
-    console.error(
-      `${APP}: ${err instanceof Error ? err.message : String(err)}`,
-    ),
-  );
+  start().catch((err) => console.error(`${APP}: ${err instanceof Error ? err.message : String(err)}`));
 }
 
 main();

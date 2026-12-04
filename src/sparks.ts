@@ -14,11 +14,7 @@ const COLORS: Rgb[] = [
 const FLASH: Rgb = [255, 255, 255];
 const TRAIL: Rgb = [200, 60, 0];
 
-export function sparkBurst(
-  x: number,
-  y: number,
-  random: () => number,
-): (Sprite | null)[] {
+export function sparkBurst(x: number, y: number, random: () => number): (Sprite | null)[] {
   const count = 8 + Math.floor(random() * 5);
   const sparks = Array.from({ length: count }, () => ({
     vx: (random() < 0.5 ? -1 : 1) * (0.6 + random() * 2.4),
@@ -44,18 +40,10 @@ export function sparkBurst(
         .flatMap((s) => {
           const head = {
             ...at(s, f),
-            color:
-              COLORS[
-                Math.min(
-                  COLORS.length - 1,
-                  Math.floor((f / s.life) * COLORS.length),
-                )
-              ],
+            color: COLORS[Math.min(COLORS.length - 1, Math.floor((f / s.life) * COLORS.length))],
           };
           const tail = at(s, f - 0.6);
-          return f > 0 &&
-            f < s.life - 2 &&
-            (tail.x !== head.x || tail.y !== head.y)
+          return f > 0 && f < s.life - 2 && (tail.x !== head.x || tail.y !== head.y)
             ? [{ ...tail, color: TRAIL }, head]
             : [head];
         }),
