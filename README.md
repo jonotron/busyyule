@@ -4,7 +4,7 @@ A focus timer for the BUSY Bar with no numbers on it, just a little fireplace. L
 
 ![Yule Log running on the BUSY Bar emulator](docs/demo.gif)
 
-The demo above burns each log in about 25 seconds so it fits in a GIF.
+The demo above burns each log in about 20 seconds so it fits in a GIF.
 
 ## How it works
 
