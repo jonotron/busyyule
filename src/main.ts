@@ -22,19 +22,31 @@ const JAB_MS = 160;
 const POKER_IDLE_MS = 3000;
 
 const FIRE = "animations/fire.anim";
+const CRACKLE_CLIPS = 6;
+const CRACKLE_MS = 600;
+const CRACKLE_GAP_MS = [2600, 1800, 1100, 600];
 const PAUSED_OPACITY = 45;
 const LIT_HEAT = 0.65;
 const RESUMED_HEAT = 0.5;
 
 type Mode = "ready" | "burning" | "paused" | "out";
 
-async function loadLogMinutes(): Promise<number> {
+interface Settings {
+  logMinutes: number;
+  crackle: boolean;
+}
+
+async function loadSettings(): Promise<Settings> {
   try {
     const { values } = await device.AppsSettingsGet({ app_id: APP });
-    const minutes = Number((values as Record<string, unknown> | undefined)?.log_minutes);
-    return minutes > 0 ? minutes : DEFAULT_LOG_MINUTES;
+    const v = (values ?? {}) as Record<string, unknown>;
+    const minutes = Number(v.log_minutes);
+    return {
+      logMinutes: minutes > 0 ? minutes : DEFAULT_LOG_MINUTES,
+      crackle: v.crackle !== false && v.crackle !== "false",
+    };
   } catch {
-    return DEFAULT_LOG_MINUTES;
+    return { logMinutes: DEFAULT_LOG_MINUTES, crackle: true };
   }
 }
 
@@ -64,6 +76,8 @@ function main(): void {
   let sparkFrames: (Sprite | null)[] = [];
   let sparkTimer: ReturnType<typeof setTimeout> | undefined;
   let added: number[] = [];
+  let crackleOn = true;
+  let crackleTimer: ReturnType<typeof setTimeout> | undefined;
   let pausedAt = 0;
   let shownEmbers = "";
 
@@ -137,9 +151,26 @@ function main(): void {
     sparkFrames = [];
   }
 
+  function crackle() {
+    crackleTimer = undefined;
+    if (!crackleOn || mode !== "burning") return;
+    const clip = Math.floor(Math.random() * CRACKLE_CLIPS);
+    device.AudioPlay({ application_name: APP, path: `sounds/crackle-${clip}.snd` }).catch(() => undefined);
+    const gap = CRACKLE_GAP_MS[levelFor(heat)];
+    crackleTimer = setTimeout(crackle, CRACKLE_MS + gap * (0.5 + Math.random()));
+  }
+
+  function stopCrackle() {
+    if (crackleTimer === undefined) return;
+    clearTimeout(crackleTimer);
+    crackleTimer = undefined;
+    device.AudioStop().catch(() => undefined);
+  }
+
   function stopTimers() {
     if (tick !== undefined) clearInterval(tick);
     tick = undefined;
+    stopCrackle();
     stopSlide();
     stopPoker();
   }
@@ -167,6 +198,7 @@ function main(): void {
     cooledAt = Date.now();
     showFire();
     if (tick === undefined) tick = setInterval(onTick, TICK_MS);
+    if (crackleTimer === undefined) crackleTimer = setTimeout(crackle, CRACKLE_MS);
   }
 
   function pause() {
@@ -189,7 +221,6 @@ function main(): void {
     added = [];
     screen.draw([fire("out", false), ...hidden(), ...emberElements(0, true)], { seal: true });
     screen.draw([fire("ash", true, true)]);
-    device.AudioPlay({ application_name: APP, path: "sounds/done.snd" }).catch(() => undefined);
   }
 
   function onTick() {
@@ -259,6 +290,10 @@ function main(): void {
 
   function poke() {
     pokedAt = Date.now();
+    if (crackleOn) {
+      if (crackleTimer !== undefined) clearTimeout(crackleTimer);
+      crackle();
+    }
     heat = Math.min(1, heat + POKE);
     showFire();
     if (pokerPhase === "entering") return;
@@ -322,7 +357,9 @@ function main(): void {
   }
 
   async function start() {
-    logLength = (await loadLogMinutes()) * MINUTE;
+    const settings = await loadSettings();
+    logLength = settings.logMinutes * MINUTE;
+    crackleOn = settings.crackle;
     if (mode === "ready") ready();
   }
 

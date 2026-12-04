@@ -33,6 +33,12 @@
           "label": "30 min"
         }
       ]
+    },
+    "crackle": {
+      "type": "boolean",
+      "label": "Crackling",
+      "description": "Play quiet crackling sounds while the fire burns.",
+      "default": true
     }
   }
 }
