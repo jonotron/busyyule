@@ -2,12 +2,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   burningLog,
+  CHAR_BY_SIZE,
+  SETTLE_FRAMES,
+  settlingLog,
   burnReach,
   COAL_ROW,
   ember,
-  isSeam,
   mix,
-  seamColor,
   HEIGHT,
   LOG_SIZES,
   logPixels,
@@ -202,8 +203,7 @@ function drawLogs(px: Rgb[], logs: Placed[], heat: Float32Array, mask?: Set<numb
           color = mix(color, [150, 60, 20], glow * 0.5);
         } else {
           const edge = p.row === log.thickness - 1;
-          if (isSeam(log, seed, p, char)) color = seamColor(color, glow, char);
-          else if (edge) color = mix(color, ember(glow * 0.5), 0.35 * char);
+          if (edge) color = mix(color, ember(glow * 0.5), 0.35 * char);
           else color = mix(color, [70, 18, 4], glow * 0.2 * char);
         }
       }
@@ -277,7 +277,6 @@ function render(scene: Scene, heat: Float32Array, frame: number): Rgb[] {
 const BACK_DEPTH = 1.5;
 const SIDE_BURN = 0.75;
 const FLAME_OVER_LOGS = 0.56;
-const CHAR_BY_SIZE = [1, 0.9, 0.65, 0.4, 0.12];
 
 function placed(logs: Log[], burns: number[], chars: number[], seeds = logs.map((_, i) => i)): Placed[] {
   return logs.map((log, i) => ({
@@ -328,22 +327,13 @@ function catching(logs: number, size: number, seed: number): Rgb[][] {
 }
 
 function settling(logs: number, level: number, seed: number): Rgb[][] {
-  const frames = 10;
+  const frames = SETTLE_FRAMES;
   const stub = coalsUnder(burningLog(1));
   const full = coalsUnder(SLOTS[0]);
   const scene = (f: number): Scene => {
     const t = smooth(f / (frames - 1));
-    const from = SLOTS[logs - 1];
-    const to = SLOTS[0];
     const at = (a: number, b: number) => Math.round(lerp(a, b, t));
-    const falling = {
-      ...from,
-      x0: at(from.x0, to.x0),
-      x1: at(from.x1, to.x1),
-      yLeft: at(from.yLeft, to.yLeft),
-      yRight: at(from.yRight, to.yRight),
-      depth: to.depth,
-    };
+    const falling = settlingLog(logs, f);
     const resting = SLOTS.slice(1, logs - 1);
     const landed = f >= frames - 3;
     return {

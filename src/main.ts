@@ -1,6 +1,16 @@
 import { device } from "@shared/device";
-import { MAX_LOGS, START_LOGS } from "./hearth.ts";
-import { embers, stageFor } from "./embers.ts";
+import {
+  burningLog,
+  CHAR_BY_SIZE,
+  LOG_SIZES,
+  MAX_LOGS,
+  pileLogs,
+  SETTLE_FRAMES,
+  settlingLog,
+  SLOTS,
+  START_LOGS,
+} from "./hearth.ts";
+import { charForAge, embers } from "./embers.ts";
 import { incomingLog, STEPS } from "./incoming.ts";
 import { ENTER_STEPS, nextSpot, poker, TIP_Y, type PokerPose } from "./poker.ts";
 import { APP, Screen } from "./screen.ts";
@@ -22,6 +32,7 @@ const JAB_MS = 160;
 const POKER_IDLE_MS = 3000;
 
 const FIRE = "animations/fire.anim";
+const SETTLE_MS = 100;
 const CRACKLE_CLIPS = 6;
 const CRACKLE_GAP_MS = [9000, 6000, 3500, 2000];
 const PAUSED_OPACITY = 45;
@@ -75,6 +86,8 @@ function main(): void {
   let sparkFrames: (Sprite | null)[] = [];
   let sparkTimer: ReturnType<typeof setTimeout> | undefined;
   let added: number[] = [];
+  let bedSeed = 0;
+  let settling: ReturnType<typeof setTimeout> | undefined;
   let crackleOn = true;
   let crackleTimer: ReturnType<typeof setTimeout> | undefined;
   let pausedAt = 0;
@@ -106,19 +119,42 @@ function main(): void {
   const incoming = (s: Sprite | null) => overlay("incoming", 5, s);
   const pokerEl = (pose: PokerPose | null) => overlay("poker", 6, pose ? poker(pose, spot) : null);
   const sparksEl = (s: Sprite | null) => overlay("sparks", 7, s);
-  const emberSlots = [1, 2, 3];
+  const emberSlots = [0, 1, 2, 3];
+
+  function logChar(slot: number, size: number) {
+    if (slot >= logs || added[slot] === undefined) return 0;
+    const aged = charForAge(Date.now() - added[slot], logLength);
+    return slot === 0 && size < LOG_SIZES ? Math.max(aged, CHAR_BY_SIZE[size]) : aged;
+  }
 
   function emberElements(level: number, force = false) {
-    const stages = emberSlots.map((slot) =>
-      slot < logs && added[slot] !== undefined ? stageFor(Date.now() - added[slot], logLength) : 0,
-    );
+    if (settling !== undefined) return [];
     const size = pileFor(fuel()).size;
-    const key = `${stages.join("")}${level}${logs}${size}`;
+    const chars = emberSlots.map((slot) => logChar(slot, size));
+    const key = `${chars.join(",")}|${level}|${logs}|${size}|${bedSeed}`;
     if (key === shownEmbers && !force) return [];
     shownEmbers = key;
+    const pile = pileLogs(logs, size);
     return emberSlots.map((slot, i) =>
-      overlay(`embers-${slot}`, 2, stages[i] > 0 ? embers(slot, stages[i], level, logs, size) : null),
+      overlay(
+        `embers-${slot}`,
+        2,
+        slot === 0
+          ? embers(burningLog(size), bedSeed, chars[i], level)
+          : embers(SLOTS[slot], slot, chars[i], level, pile),
+      ),
     );
+  }
+
+  function settle(from: number, char: number, seed: number, frame = 0) {
+    const level = levelFor(heat);
+    screen.draw([overlay("embers-0", 2, embers(settlingLog(from, frame), seed, char, level))]);
+    if (frame + 1 < SETTLE_FRAMES) {
+      settling = setTimeout(() => settle(from, char, seed, frame + 1), SETTLE_MS);
+      return;
+    }
+    settling = undefined;
+    showFire();
   }
 
   function burningSection(level = levelFor(heat)) {
@@ -170,6 +206,8 @@ function main(): void {
   function stopTimers() {
     if (tick !== undefined) clearInterval(tick);
     tick = undefined;
+    if (settling !== undefined) clearTimeout(settling);
+    settling = undefined;
     stopCrackle();
     stopSlide();
     stopPoker();
@@ -185,6 +223,7 @@ function main(): void {
     step = 0;
     shown = "laid";
     added = [];
+    bedSeed = 0;
     stopTimers();
     screen.draw([fire("laid"), ...hidden(), ...emberElements(0, true)]);
   }
@@ -233,12 +272,17 @@ function main(): void {
     }
     if (pileFor(fuel()).logs < logs) {
       const from = logs;
+      const char = logChar(logs - 1, LOG_SIZES);
       added = [added[logs - 1], ...added.slice(1, logs - 1)];
       logs -= 1;
-      screen.draw([fire(settleSection(from, levelFor(heat)), false), ...emberElements(levelFor(heat), true)], {
+      screen.draw([fire(settleSection(from, levelFor(heat)), false), overlay(`embers-${from - 1}`, 2, null)], {
         seal: true,
       });
       shown = "";
+      if (settling !== undefined) clearTimeout(settling);
+      settling = undefined;
+      bedSeed = from - 1;
+      settle(from, char, bedSeed);
     }
     showFire(true);
   }

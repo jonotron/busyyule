@@ -34,6 +34,25 @@ const BARK: Rgb[] = [
 const RING_RIM: Rgb = [146, 102, 60];
 const RING_CORE: Rgb = [222, 182, 122];
 
+export const CHAR_BY_SIZE = [1, 0.9, 0.65, 0.4, 0.12];
+export const SETTLE_FRAMES = 10;
+
+export function settlingLog(logs: number, frame: number): Log {
+  const k = frame / (SETTLE_FRAMES - 1);
+  const t = k * k * (3 - 2 * k);
+  const from = SLOTS[logs - 1];
+  const to = SLOTS[0];
+  const at = (a: number, b: number) => Math.round(a + (b - a) * t);
+  return {
+    ...from,
+    x0: at(from.x0, to.x0),
+    x1: at(from.x1, to.x1),
+    yLeft: at(from.yLeft, to.yLeft),
+    yRight: at(from.yRight, to.yRight),
+    depth: to.depth,
+  };
+}
+
 export function burningLog(size: number): Log {
   const full = SLOTS[0];
   const trim = [0, 12, 8, 4, 0][size];
