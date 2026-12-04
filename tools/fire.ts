@@ -208,7 +208,7 @@ function warmth(heat: Float32Array, x: number, y: number) {
   return n ? sum / n : 0;
 }
 
-function drawLogs(px: Rgb[], logs: Placed[], heat: Float32Array) {
+function drawLogs(px: Rgb[], logs: Placed[], heat: Float32Array, mask?: Set<number>) {
   for (const { log, seed, burn, char } of [...logs].sort((a, b) => a.log.depth - b.log.depth)) {
     for (const p of logPixels(log, seed)) {
       if (p.y < 0 || p.y >= HEIGHT || p.x < 0 || p.x >= WIDTH) continue;
@@ -218,15 +218,20 @@ function drawLogs(px: Rgb[], logs: Placed[], heat: Float32Array) {
         if (p.end) {
           color = mix(color, [150, 60, 20], glow * 0.5);
         } else {
-          const along = Math.floor((p.x + seed * 7 + p.row * 3) / 4);
-          const seam = p.row > 0 && noise2(along, p.row, seed + 5) < 0.12 + char * 0.38;
+          const shift = Math.floor(noise2(p.row, seed, 21) * 7);
+          const length = 2 + Math.floor(noise2(p.row, seed, 22) * 4);
+          const along = Math.floor((p.x + shift) / length);
           const edge = p.row === log.thickness - 1;
-          if (seam) color = mix(color, ember(Math.min(1, 0.2 + glow)), 0.5 + 0.5 * char);
-          else if (edge) color = mix(color, ember(glow * 0.7), 0.5 * burn);
-          else color = mix(color, [70, 18, 4], glow * 0.25);
+          const inner = p.row > 0 && !edge;
+          const roll = noise2(along, p.row, seed + 5);
+          const seam = inner ? roll < 0.03 + char * 0.42 : edge && roll < char * 0.3;
+          if (seam) color = mix(color, ember(Math.min(1, glow * (0.4 + char))), 0.15 + 0.85 * char);
+          else if (edge) color = mix(color, ember(glow * 0.5), 0.35 * char);
+          else color = mix(color, [70, 18, 4], glow * 0.2 * char);
         }
       }
       px[p.y * WIDTH + p.x] = color;
+      mask?.add(p.y * WIDTH + p.x);
     }
   }
 }
@@ -244,7 +249,15 @@ function render(scene: Scene, heat: Float32Array, frame: number): Rgb[] {
     }
   }
 
+  const back = new Set<number>();
+  drawLogs(
+    px,
+    scene.logs.filter((p) => p.log.depth < BACK_DEPTH),
+    heat,
+    back,
+  );
   for (let i = 0; i < WIDTH * HEIGHT; i++) {
+    if (back.has(i) && heat[i] < FLAME_OVER_LOGS) continue;
     const color = flameColor(heat[i]);
     if (color) px[i] = color;
   }
@@ -257,7 +270,11 @@ function render(scene: Scene, heat: Float32Array, frame: number): Rgb[] {
     }
   }
 
-  drawLogs(px, scene.logs, heat);
+  drawLogs(
+    px,
+    scene.logs.filter((p) => p.log.depth >= BACK_DEPTH),
+    heat,
+  );
 
   for (let s = 0; s < scene.heat.sparks; s++) {
     const age = (frame + Math.floor(noise2(s, 1, 11) * LOOP)) % LOOP;
@@ -280,10 +297,17 @@ function render(scene: Scene, heat: Float32Array, frame: number): Rgb[] {
   return px;
 }
 
-const CHAR_BY_SIZE = [1, 0.95, 0.8, 0.65, 0.45];
+const BACK_DEPTH = 1.5;
+const FLAME_OVER_LOGS = 0.56;
+const CHAR_BY_SIZE = [1, 0.9, 0.65, 0.4, 0.12];
 
 function placed(logs: Log[], burns: number[], chars: number[], seeds = logs.map((_, i) => i)): Placed[] {
-  return logs.map((log, i) => ({ log, seed: seeds[i], burn: burns[i], char: chars[i] }));
+  return logs.map((log, i) => ({
+    log,
+    seed: seeds[i],
+    burn: burns[i],
+    char: chars[i],
+  }));
 }
 
 function coalsUnder(log: Log): [number, number] {
@@ -296,7 +320,7 @@ function burningScene(logs: number, size: number, level: number): Scene {
     logs: placed(
       pile,
       pile.map((_, i) => (i === 0 ? 1 : 0.4)),
-      pile.map((_, i) => (i === 0 ? CHAR_BY_SIZE[size] : 0.3)),
+      pile.map((_, i) => (i === 0 ? CHAR_BY_SIZE[size] : 0.1)),
     ),
     heat: LEVEL_HEAT[level],
     coals: coalsUnder(SLOTS[0]),
@@ -315,9 +339,13 @@ function catching(logs: number, size: number, seed: number): Rgb[][] {
     return {
       ...base,
       logs: base.logs.map((p, i) =>
-        i === logs - 1 ? { ...p, burn: lerp(0, 0.4, t * 1.5), char: lerp(0, 0.3, t) } : p,
+        i === logs - 1 ? { ...p, burn: lerp(0, 0.4, t * 1.5), char: lerp(0, 0.1, t) } : p,
       ),
-      heat: { ...LEVEL_HEAT[3], emit: lerp(0.8, 1, Math.sin(Math.PI * t)), sparks: 6 },
+      heat: {
+        ...LEVEL_HEAT[3],
+        emit: lerp(0.8, 1, Math.sin(Math.PI * t)),
+        sparks: 6,
+      },
     };
   };
   return simulate(scene, frames, seed).map((heat, f) => render(scene(f), heat, f));
@@ -330,13 +358,20 @@ function settling(logs: number, seed: number): Rgb[][] {
     const from = SLOTS[logs - 1];
     const to = SLOTS[0];
     const at = (a: number, b: number) => Math.round(lerp(a, b, t));
-    const falling = { ...from, x0: at(from.x0, to.x0), x1: at(from.x1, to.x1), yLeft: at(from.yLeft, to.yLeft), yRight: at(from.yRight, to.yRight), depth: to.depth };
+    const falling = {
+      ...from,
+      x0: at(from.x0, to.x0),
+      x1: at(from.x1, to.x1),
+      yLeft: at(from.yLeft, to.yLeft),
+      yRight: at(from.yRight, to.yRight),
+      depth: to.depth,
+    };
     const resting = SLOTS.slice(1, logs - 1);
     return {
       logs: placed(
         [falling, ...resting],
         [0.8, ...resting.map(() => 0.4)],
-        [0.3, ...resting.map(() => 0.3)],
+        [0.12, ...resting.map(() => 0.1)],
         [logs - 1, ...resting.map((_, i) => i + 1)],
       ),
       heat: { ...LEVEL_HEAT[2], sparks: 6 },
@@ -353,7 +388,12 @@ function out(seed: number): Rgb[][] {
     const t = f / 14;
     return {
       logs: t < 1 ? start.logs.map((p) => ({ ...p, burn: 1 - t, char: 1 })) : [],
-      heat: { ...start.heat, emit: lerp(start.heat.emit, 0, t), coal: lerp(start.heat.coal, 0, t), glow: lerp(1, 0, t) },
+      heat: {
+        ...start.heat,
+        emit: lerp(start.heat.emit, 0, t),
+        coal: lerp(start.heat.coal, 0, t),
+        glow: lerp(1, 0, t),
+      },
       coals: t < 1.4 ? start.coals : null,
       ash: Math.min(1, t),
       smoke: 1,
@@ -368,14 +408,28 @@ function out(seed: number): Rgb[][] {
 }
 
 function ash(): Rgb[][] {
-  const scene: Scene = { logs: [], heat: { ...LEVEL_HEAT[0], sparks: 0 }, coals: null, ash: 1, smoke: 0.5 };
+  const scene: Scene = {
+    logs: [],
+    heat: { ...LEVEL_HEAT[0], sparks: 0 },
+    coals: null,
+    ash: 1,
+    smoke: 0.5,
+  };
   const empty = new Float32Array(WIDTH * HEIGHT);
   return Array.from({ length: 24 }, (_, f) => render(scene, empty, f));
 }
 
 function laid(): Rgb[] {
   const pile = pileLogs(START_LOGS, LOG_SIZES);
-  const scene: Scene = { logs: placed(pile, pile.map(() => 0), pile.map(() => 0)), heat: LEVEL_HEAT[0], coals: null };
+  const scene: Scene = {
+    logs: placed(
+      pile,
+      pile.map(() => 0),
+      pile.map(() => 0),
+    ),
+    heat: LEVEL_HEAT[0],
+    coals: null,
+  };
   return render(scene, new Float32Array(WIDTH * HEIGHT), 0);
 }
 
@@ -385,13 +439,19 @@ export function sections(): Section[] {
   for (let logs = 1; logs <= MAX_LOGS; logs++) {
     for (let size = 1; size <= LOG_SIZES; size++) {
       for (let level = 0; level < LEVELS; level++) {
-        list.push({ name: fireSection(logs, size, level), frames: loopFrames(burningScene(logs, size, level), seed++) });
+        list.push({
+          name: fireSection(logs, size, level),
+          frames: loopFrames(burningScene(logs, size, level), seed++),
+        });
       }
     }
   }
   for (let logs = 2; logs <= MAX_LOGS; logs++) {
     for (let size = 1; size <= LOG_SIZES; size++) {
-      list.push({ name: catchSection(logs, size), frames: catching(logs, size, seed++) });
+      list.push({
+        name: catchSection(logs, size),
+        frames: catching(logs, size, seed++),
+      });
     }
     list.push({ name: settleSection(logs), frames: settling(logs, seed++) });
   }
