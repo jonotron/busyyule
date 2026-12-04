@@ -276,7 +276,7 @@ function main(): void {
 
   function onTick() {
     const now = Date.now();
-    heat = cool(heat, (now - cooledAt) / 1000);
+    heat = cool(heat, now - cooledAt, logLength);
     cooledAt = now;
     if (left() <= 0) {
       burnOut();

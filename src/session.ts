@@ -8,7 +8,7 @@ export interface Pile {
 
 export const POKE = 0.14;
 export const CATCH_HEAT = 0.3;
-export const COOLING_PER_SECOND = 0.012;
+export const COOLING_PER_LOG = 0.9;
 
 export function fuelLeft(remaining: number, logLength: number) {
   return remaining / logLength;
@@ -29,6 +29,6 @@ export function levelFor(heat: number) {
   return Math.max(0, Math.min(LEVELS - 1, Math.floor(heat * LEVELS)));
 }
 
-export function cool(heat: number, seconds: number) {
-  return Math.max(0, heat - COOLING_PER_SECOND * seconds);
+export function cool(heat: number, elapsed: number, logLength: number) {
+  return Math.max(0, heat - (COOLING_PER_LOG * elapsed) / logLength);
 }
