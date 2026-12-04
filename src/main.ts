@@ -23,8 +23,7 @@ const POKER_IDLE_MS = 3000;
 
 const FIRE = "animations/fire.anim";
 const CRACKLE_CLIPS = 6;
-const CRACKLE_MS = 600;
-const CRACKLE_GAP_MS = [2600, 1800, 1100, 600];
+const CRACKLE_GAP_MS = [9000, 6000, 3500, 2000];
 const PAUSED_OPACITY = 45;
 const LIT_HEAT = 0.65;
 const RESUMED_HEAT = 0.5;
@@ -158,7 +157,7 @@ function main(): void {
     const clip = Math.floor(Math.random() * CRACKLE_CLIPS);
     device.AudioPlay({ application_name: APP, path: `sounds/crackle-${clip}.snd` }).catch(() => undefined);
     const gap = CRACKLE_GAP_MS[levelFor(heat)];
-    crackleTimer = setTimeout(crackle, CRACKLE_MS + gap * (0.5 + Math.random()));
+    crackleTimer = setTimeout(crackle, gap * (0.4 + Math.random() * 1.2));
   }
 
   function stopCrackle() {
@@ -199,7 +198,7 @@ function main(): void {
     cooledAt = Date.now();
     showFire();
     if (tick === undefined) tick = setInterval(onTick, TICK_MS);
-    if (crackleTimer === undefined) crackleTimer = setTimeout(crackle, CRACKLE_MS);
+    if (crackleTimer === undefined) crackleTimer = setTimeout(crackle, CRACKLE_GAP_MS[levelFor(heat)] * Math.random());
   }
 
   function pause() {

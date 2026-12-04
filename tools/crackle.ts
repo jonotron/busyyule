@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 const RATE = 44100;
 const CLIPS = 6;
-const LENGTH = 0.6;
+const LENGTH = 0.15;
 const PEAK = 0.7;
 
 function rng(seed: number) {
@@ -17,38 +17,36 @@ function rng(seed: number) {
   };
 }
 
+function burst(out: Float32Array, start: number, seconds: number, gain: number, tone: number, random: () => number) {
+  const duration = Math.floor(RATE * seconds);
+  let low = 0;
+  let previous = 0;
+  for (let i = 0; i < duration && start + i < out.length; i++) {
+    low += (random() * 2 - 1 - low) * tone;
+    const high = low - previous;
+    previous = low;
+    out[start + i] += (tone < 0.5 ? low * 1.6 : high * 2.2) * Math.exp((-i / duration) * 5) * gain;
+  }
+}
+
 function clip(seed: number) {
   const random = rng(seed);
-  const count = Math.round(RATE * LENGTH);
-  const out = new Float32Array(count);
-
-  let brown = 0;
-  for (let i = 0; i < count; i++) {
-    brown = brown * 0.995 + (random() * 2 - 1) * 0.02;
-    const edge = Math.min(1, i / (RATE * 0.08), (count - i) / (RATE * 0.08));
-    out[i] = brown * 0.12 * edge;
-  }
-
-  const ticks = 3 + Math.floor(random() * 5);
-  for (let k = 0; k < ticks; k++) {
-    const start = Math.floor((0.03 + random() * (LENGTH - 0.12)) * RATE);
-    const pop = random() < 0.3;
-    const duration = Math.floor(RATE * (pop ? 0.018 + random() * 0.02 : 0.002 + random() * 0.006));
-    const gain = pop ? 0.5 + random() * 0.35 : 0.15 + random() * 0.4;
-    let low = 0;
-    let previous = 0;
-    for (let i = 0; i < duration && start + i < count; i++) {
-      const noise = random() * 2 - 1;
-      low += (noise - low) * (pop ? 0.25 : 0.7);
-      const high = low - previous;
-      previous = low;
-      const envelope = Math.exp((-i / duration) * 5);
-      out[start + i] += (pop ? low * 1.6 : high * 2.2) * envelope * gain;
-    }
+  const out = new Float32Array(Math.round(RATE * LENGTH));
+  const lead = Math.floor(RATE * 0.005);
+  const kind = seed % 3;
+  if (kind === 0) {
+    burst(out, lead, 0.003 + random() * 0.004, 1, 0.75, random);
+  } else if (kind === 1) {
+    burst(out, lead, 0.02 + random() * 0.015, 1, 0.22, random);
+    burst(out, lead, 0.004, 0.5, 0.75, random);
+  } else {
+    burst(out, lead, 0.004, 1, 0.7, random);
+    burst(out, lead + Math.floor(RATE * (0.03 + random() * 0.05)), 0.003, 0.6, 0.8, random);
   }
   let peak = 0;
   for (const v of out) peak = Math.max(peak, Math.abs(v));
-  return out.map((v) => (v / peak) * PEAK);
+  const level = PEAK * (0.65 + random() * 0.35);
+  return out.map((v) => (v / peak) * level);
 }
 
 function pcm(samples: Float32Array) {
