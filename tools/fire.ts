@@ -72,6 +72,7 @@ interface Scene {
   logs: Placed[];
   heat: Heat;
   coals: [number, number] | null;
+  bed?: [number, number] | null;
   ash?: number;
   smoke?: number;
 }
@@ -133,6 +134,12 @@ class Fire {
     };
     if (scene.coals) {
       for (let x = scene.coals[0]; x <= scene.coals[1]; x++) inject(x, COAL_ROW, scene.heat.coal);
+    }
+    if (scene.bed) {
+      for (let x = scene.bed[0]; x <= scene.bed[1]; x++) {
+        if (scene.coals && x >= scene.coals[0] && x <= scene.coals[1]) continue;
+        inject(x, COAL_ROW, scene.heat.coal * BED_HEAT);
+      }
     }
     const reach = burnReach(scene.logs.map((p) => p.log));
     for (const [index, placed] of scene.logs.entries()) {
@@ -239,12 +246,16 @@ function render(scene: Scene, heat: Float32Array, frame: number): Rgb[] {
     if (color) px[i] = color;
   }
 
+  const glowCoal = (x: number, strength: number) => {
+    const h = heat[COAL_ROW * WIDTH + x];
+    const hot = noise2(x, frame, 17) < 0.5;
+    px[COAL_ROW * WIDTH + x] = mix([70, 12, 0], hot ? [255, 120, 20] : [200, 50, 0], h * scene.heat.glow * strength);
+  };
+  if (scene.bed) {
+    for (let x = Math.max(0, scene.bed[0]); x <= Math.min(WIDTH - 1, scene.bed[1]); x++) glowCoal(x, 1);
+  }
   if (scene.coals) {
-    for (let x = scene.coals[0]; x <= scene.coals[1]; x++) {
-      const h = heat[COAL_ROW * WIDTH + x];
-      const hot = noise2(x, frame, 17) < 0.5;
-      px[COAL_ROW * WIDTH + x] = mix([70, 12, 0], hot ? [255, 120, 20] : [200, 50, 0], h * scene.heat.glow * 1.3);
-    }
+    for (let x = scene.coals[0]; x <= scene.coals[1]; x++) glowCoal(x, 1.3);
   }
 
   drawLogs(
@@ -276,6 +287,9 @@ function render(scene: Scene, heat: Float32Array, frame: number): Rgb[] {
 
 const BACK_DEPTH = 1.5;
 const SIDE_BURN = 0.75;
+const BED_HEAT = 0.55;
+const LANDING = 0.75;
+const SMOULDER = 0.15;
 const FLAME_OVER_LOGS = 0.56;
 
 function placed(logs: Log[], burns: number[], chars: number[], seeds = logs.map((_, i) => i)): Placed[] {
@@ -285,6 +299,11 @@ function placed(logs: Log[], burns: number[], chars: number[], seeds = logs.map(
     burn: burns[i],
     char: chars[i],
   }));
+}
+
+function bedUnder(logs: Log[]): [number, number] | null {
+  if (logs.length < 2) return null;
+  return [Math.min(...logs.map((l) => l.x0)) + 1, Math.max(...logs.map((l) => l.x1)) - 1];
 }
 
 function coalsUnder(log: Log): [number, number] {
@@ -301,6 +320,7 @@ function burningScene(logs: number, size: number, level: number): Scene {
     ),
     heat: LEVEL_HEAT[level],
     coals: coalsUnder(burningLog(size)),
+    bed: bedUnder(pile),
   };
 }
 
@@ -332,19 +352,21 @@ function settling(logs: number, level: number, seed: number): Rgb[][] {
   const full = coalsUnder(SLOTS[0]);
   const scene = (f: number): Scene => {
     const t = smooth(f / (frames - 1));
-    const at = (a: number, b: number) => Math.round(lerp(a, b, t));
+    const caught = Math.max(0, (t - LANDING) / (1 - LANDING));
+    const at = (a: number, b: number) => Math.round(lerp(a, b, caught));
     const falling = settlingLog(logs, f);
     const resting = SLOTS.slice(1, logs - 1);
     const landed = f >= frames - 3;
     return {
       logs: placed(
         [falling, ...resting],
-        [lerp(SIDE_BURN, 1, t), ...resting.map(() => SIDE_BURN)],
+        [lerp(SMOULDER, 1, caught), ...resting.map(() => SIDE_BURN)],
         [CHAR_BY_SIZE[LOG_SIZES], ...resting.map(() => 0)],
         [logs - 1, ...resting.map((_, i) => i + 1)],
       ),
       heat: { ...LEVEL_HEAT[level], sparks: landed ? LEVEL_HEAT[level].sparks + 3 : LEVEL_HEAT[level].sparks },
       coals: [at(stub[0], full[0]), at(stub[1], full[1])],
+      bed: bedUnder([caught > 0 ? falling : burningLog(1), ...resting]),
     };
   };
   return simulate(scene, frames, seed).map((heat, f) => render(scene(f), heat, f));
