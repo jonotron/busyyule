@@ -13,10 +13,11 @@ The demo above burns each log in about 25 seconds so it fits in a GIF.
 - **Turn the wheel right** to push a new log onto the fire, a little further with each click. Turn it back left to pull the log off again, or just let go and it slides back by itself. Push it all the way and it drops onto the pile and catches, which adds one more log's worth of time. There's room for four logs, so a log you push at a full fire bounces off.
 - **Press the wheel** to poke the fire. A poker comes in and stirs the coals with a shower of sparks, and each press while it's there pokes a different spot and livens the flames a bit more. After a few seconds it goes away. Left alone, the fire settles down to a low glow, but it won't go out while there's wood on it. Poking is only for the look. It doesn't change how long the fire lasts.
 - The bottom log chars and shrinks as it burns. When it's gone, the log resting on top drops down into its place.
-- When the fire goes out you hear a soft chime. Press Start to lay a new fire.
+- Every log on the fire chars as it burns. A fresh log starts as plain wood and slowly picks up glowing cracks.
+- When the last log is gone the fire dies down to ash, quietly. Press Start to lay a new fire.
 - **Back** leaves the app.
 
-The log burn time (1, 5, 10, 15, 20 or 30 minutes) is in the app settings on the bar or in the web interface.
+The log burn time (1, 5, 10, 15, 20 or 30 minutes) and the crackling sound are in the app settings on the bar or in the web interface. The fire crackles more when it's hot.
 
 ## Building
 
@@ -29,9 +30,9 @@ npm run app:run
 
 ## The fire
 
-Nothing here is drawn by hand. `tools/fire.ts` runs a small heat simulation: every burning bit of wood and the coal bed under the logs give off heat, and the heat rises, drifts and cools a little each frame. The colour of each cell comes from how hot it is, so the flames only grow out of wood that's actually on the fire. The generator runs it ahead of time and writes the frames straight into BUSY's `.anim` format, one named section per state of the fire: how many logs are on it, how far the bottom one has burned and how hot it is, plus a few one-off moments like a new log catching, a log settling or the fire going out. The app only asks the bar to switch sections when one of those changes, so the flames run at 10 fps on the device without a request for every frame. The log you push in with the wheel and the poker are the only things drawn live, as small bitmaps on top. `src/hearth.ts` holds the log shapes, and both the generator and the app use it, so the log you push in matches the ones already on the fire.
+Nothing here is drawn by hand. `tools/fire.ts` runs a small heat simulation: every burning bit of wood and the coal bed under the logs give off heat, and the heat rises, drifts and cools a little each frame. The colour of each cell comes from how hot it is, so the flames only grow out of wood that's actually on the fire. The generator runs it ahead of time and writes the frames straight into BUSY's `.anim` format, one named section per state of the fire: how many logs are on it, how far the bottom one has burned and how hot it is, plus a few one-off moments like a new log catching, a log settling or the fire going out. The app only asks the bar to switch sections when one of those changes, so the flames run at 10 fps on the device without a request for every frame. The log you push in, the poker, the sparks and the glowing cracks on the upper logs are drawn live, as small bitmaps on top, and only when they change. `src/hearth.ts` holds the log shapes, and both the generator and the app use it, so the log you push in matches the ones already on the fire.
 
-`tools/chime.ts` makes the end-of-session sound as raw PCM, which is what `.snd` files are, and `tools/icons.ts` makes the two app icons.
+`tools/crackle.ts` makes a few short crackle clips as raw PCM, which is what `.snd` files are, and the app plays them at random. `tools/icons.ts` makes the two app icons.
 
 The generated files are committed, because the apps catalog runs `busy-cli build` without running npm scripts. After changing a tool, regenerate them:
 
