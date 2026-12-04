@@ -1,14 +1,21 @@
 import { device } from "@shared/device";
 import {
+  addLog,
+  afterFall,
   burningLog,
   CHAR_BY_SIZE,
+  fallMoves,
   LOG_SIZES,
+  logCount,
   MAX_LOGS,
+  movingLog,
   pileLogs,
   SETTLE_FRAMES,
-  settlingLog,
   SLOTS,
-  START_LOGS,
+  START_STACK,
+  upperSlots,
+  type Move,
+  type Stack,
 } from "./hearth.ts";
 import { charForAge, embers } from "./embers.ts";
 import { incomingLog, STEPS } from "./incoming.ts";
@@ -64,10 +71,10 @@ function main(): void {
   const screen = new Screen();
 
   let logLength = DEFAULT_LOG_MINUTES * MINUTE;
-  let remaining = START_LOGS * logLength;
+  let remaining = logCount(START_STACK) * logLength;
   let endsAt = 0;
   let mode: Mode = "ready";
-  let logs = START_LOGS;
+  let stack: Stack = START_STACK;
 
   let heat = 0;
   let cooledAt = 0;
@@ -85,7 +92,7 @@ function main(): void {
   let spot = 36;
   let sparkFrames: (Sprite | null)[] = [];
   let sparkTimer: ReturnType<typeof setTimeout> | undefined;
-  let added: number[] = [];
+  let added: (number | undefined)[] = [];
   let bedSeed = 0;
   let settling: ReturnType<typeof setTimeout> | undefined;
   let crackleOn = true;
@@ -122,8 +129,9 @@ function main(): void {
   const emberSlots = [0, 1, 2, 3];
 
   function logChar(slot: number, size: number) {
-    if (slot >= logs || added[slot] === undefined) return 0;
-    const aged = charForAge(Date.now() - added[slot], logLength);
+    const since = added[slot];
+    if ((slot > 0 && !upperSlots(stack).includes(slot)) || since === undefined) return 0;
+    const aged = charForAge(Date.now() - since, logLength);
     return slot === 0 && size < LOG_SIZES ? Math.max(aged, CHAR_BY_SIZE[size]) : aged;
   }
 
@@ -131,10 +139,10 @@ function main(): void {
     if (settling !== undefined) return [];
     const size = pileFor(fuel()).size;
     const chars = emberSlots.map((slot) => logChar(slot, size));
-    const key = `${chars.join(",")}|${level}|${logs}|${size}|${bedSeed}`;
+    const key = `${chars.join(",")}|${level}|${stack}|${size}|${bedSeed}`;
     if (key === shownEmbers && !force) return [];
     shownEmbers = key;
-    const pile = pileLogs(logs, size);
+    const pile = pileLogs(stack, size);
     return emberSlots.map((slot, i) =>
       overlay(
         `embers-${slot}`,
@@ -146,11 +154,15 @@ function main(): void {
     );
   }
 
-  function settle(from: number, char: number, seed: number, frame = 0) {
+  function settle(moves: { move: Move; char: number; seed: number }[], frame = 0) {
     const level = levelFor(heat);
-    screen.draw([overlay("embers-0", 2, embers(settlingLog(from, frame), seed, char, level))]);
+    screen.draw(
+      moves.map(({ move, char, seed }) =>
+        overlay(`embers-${move.to}`, 2, embers(movingLog(move, frame), seed, char, level)),
+      ),
+    );
     if (frame + 1 < SETTLE_FRAMES) {
-      settling = setTimeout(() => settle(from, char, seed, frame + 1), SETTLE_MS);
+      settling = setTimeout(() => settle(moves, frame + 1), SETTLE_MS);
       return;
     }
     settling = undefined;
@@ -158,7 +170,7 @@ function main(): void {
   }
 
   function burningSection(level = levelFor(heat)) {
-    return fireSection(logs, pileFor(fuel()).size, level);
+    return fireSection(stack, pileFor(fuel()).size, level);
   }
 
   function showFire(queued = false) {
@@ -217,8 +229,8 @@ function main(): void {
 
   function ready() {
     mode = "ready";
-    logs = START_LOGS;
-    remaining = START_LOGS * logLength;
+    stack = START_STACK;
+    remaining = logCount(START_STACK) * logLength;
     heat = 0;
     step = 0;
     shown = "laid";
@@ -230,7 +242,7 @@ function main(): void {
 
   function burn(startHeat: number) {
     if (mode === "ready") added = [Date.now(), Date.now()];
-    else if (mode === "paused") added = added.map((t) => t + Date.now() - pausedAt);
+    else if (mode === "paused") added = added.map((t) => (t === undefined ? t : t + Date.now() - pausedAt));
     mode = "burning";
     endsAt = Date.now() + remaining;
     heat = Math.max(heat, startHeat);
@@ -270,21 +282,31 @@ function main(): void {
       burnOut();
       return;
     }
-    if (pileFor(fuel()).logs < logs) {
-      const from = logs;
-      const char = logChar(logs - 1, LOG_SIZES);
-      added = [added[logs - 1], ...added.slice(1, logs - 1)];
-      logs -= 1;
-      screen.draw([fire(settleSection(from, levelFor(heat)), false), overlay(`embers-${from - 1}`, 2, null)], {
-        seal: true,
-      });
-      shown = "";
-      if (settling !== undefined) clearTimeout(settling);
-      settling = undefined;
-      bedSeed = from - 1;
-      settle(from, char, bedSeed);
-    }
+    if (pileFor(fuel()).logs < logCount(stack)) fall();
     showFire(true);
+  }
+
+  function fall() {
+    const leaning = upperSlots(stack).filter((slot) => slot < 3);
+    const slot = leaning.reduce((oldest, s) => ((added[s] ?? 0) < (added[oldest] ?? 0) ? s : oldest), leaning[0]);
+    const from = stack;
+    const moves = fallMoves(from, slot).map((move) => ({
+      move,
+      char: logChar(move.from, LOG_SIZES),
+      seed: move.to === 0 ? move.from : move.to,
+    }));
+    const ages = added.slice();
+    for (const { move } of moves) added[move.to] = ages[move.from];
+    if (from !== "4") added[slot] = undefined;
+    else added[3] = undefined;
+    stack = afterFall(from, slot);
+    bedSeed = slot;
+    const hide = [0, slot, 3].map((s) => overlay(`embers-${s}`, 2, null));
+    screen.draw([fire(settleSection(from, slot, levelFor(heat)), false), ...hide], { seal: true });
+    shown = "";
+    if (settling !== undefined) clearTimeout(settling);
+    settling = undefined;
+    settle(moves);
   }
 
   function drawPoker(pose: PokerPose | null) {
@@ -357,18 +379,20 @@ function main(): void {
   }
 
   function drawIncoming() {
-    screen.draw([incoming(step > 0 ? incomingLog(logs, step) : null)]);
+    screen.draw([incoming(step > 0 ? incomingLog(addLog(stack)?.slot ?? MAX_LOGS, step) : null)]);
   }
 
   function land() {
     stopSlide();
     step = 0;
+    const next = addLog(stack);
+    if (!next) return;
     const size = pileFor(fuel()).size;
     endsAt += logLength;
-    added[logs] = Date.now();
-    logs = Math.min(MAX_LOGS, logs + 1);
+    added[next.slot] = Date.now();
+    stack = next.stack;
     heat = Math.min(1, heat + CATCH_HEAT);
-    screen.draw([incoming(null), fire(catchSection(logs, size), false)], { seal: true });
+    screen.draw([incoming(null), fire(catchSection(stack, next.slot, size), false)], { seal: true });
     shown = burningSection();
     screen.draw([fire(shown, true, true)]);
   }

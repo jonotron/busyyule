@@ -3,7 +3,6 @@ export type Rgb = readonly [number, number, number];
 export const WIDTH = 72;
 export const HEIGHT = 16;
 export const MAX_LOGS = 4;
-export const START_LOGS = 2;
 export const LOG_SIZES = 4;
 export const COAL_ROW = 14;
 
@@ -37,11 +36,71 @@ const RING_CORE: Rgb = [222, 182, 122];
 export const CHAR_BY_SIZE = [1, 0.9, 0.65, 0.4, 0.12];
 export const SETTLE_FRAMES = 10;
 
-export function settlingLog(logs: number, frame: number): Log {
+export type Stack = "1" | "2l" | "2r" | "3" | "4";
+export const STACKS: Stack[] = ["1", "2l", "2r", "3", "4"];
+export const START_STACK: Stack = "2l";
+
+const UPPER: Record<Stack, number[]> = { "1": [], "2l": [1], "2r": [2], "3": [1, 2], "4": [1, 2, 3] };
+const ADDED: Record<Stack, { stack: Stack; slot: number } | null> = {
+  "1": { stack: "2l", slot: 1 },
+  "2l": { stack: "3", slot: 2 },
+  "2r": { stack: "3", slot: 1 },
+  "3": { stack: "4", slot: 3 },
+  "4": null,
+};
+
+export const CATCHES: [Stack, number][] = [
+  ["2l", 1],
+  ["3", 2],
+  ["3", 1],
+  ["4", 3],
+];
+export const FALLS: [Stack, number][] = [
+  ["4", 1],
+  ["4", 2],
+  ["3", 1],
+  ["3", 2],
+  ["2l", 1],
+  ["2r", 2],
+];
+
+export function upperSlots(stack: Stack) {
+  return UPPER[stack];
+}
+
+export function logCount(stack: Stack) {
+  return UPPER[stack].length + 1;
+}
+
+export function addLog(stack: Stack) {
+  return ADDED[stack];
+}
+
+export function afterFall(stack: Stack, slot: number): Stack {
+  if (stack === "4") return "3";
+  if (stack === "3") return slot === 1 ? "2r" : "2l";
+  return "1";
+}
+
+export interface Move {
+  from: number;
+  to: number;
+}
+
+export function fallMoves(stack: Stack, slot: number): Move[] {
+  return stack === "4"
+    ? [
+        { from: slot, to: 0 },
+        { from: 3, to: slot },
+      ]
+    : [{ from: slot, to: 0 }];
+}
+
+export function movingLog(move: Move, frame: number): Log {
   const k = frame / (SETTLE_FRAMES - 1);
   const t = k * k * (3 - 2 * k);
-  const from = SLOTS[logs - 1];
-  const to = SLOTS[0];
+  const from = SLOTS[move.from];
+  const to = SLOTS[move.to];
   const at = (a: number, b: number) => Math.round(a + (b - a) * t);
   return {
     ...from,
@@ -49,6 +108,7 @@ export function settlingLog(logs: number, frame: number): Log {
     x1: at(from.x1, to.x1),
     yLeft: at(from.yLeft, to.yLeft),
     yRight: at(from.yRight, to.yRight),
+    cap: t < 0.5 ? from.cap : to.cap,
     depth: to.depth,
   };
 }
@@ -61,8 +121,8 @@ export function burningLog(size: number): Log {
   return { ...full, x0: full.x0 + trim, x1: full.x1 - trim, yLeft: y, yRight: y, thickness };
 }
 
-export function pileLogs(logs: number, size: number): Log[] {
-  return [burningLog(size), ...SLOTS.slice(1, logs)];
+export function pileLogs(stack: Stack, size: number): Log[] {
+  return [burningLog(size), ...UPPER[stack].map((slot) => SLOTS[slot])];
 }
 
 export function stackedColumns(logs: Log[]) {

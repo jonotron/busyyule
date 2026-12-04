@@ -3,8 +3,15 @@ import { dirname, join } from "node:path";
 import {
   burningLog,
   CHAR_BY_SIZE,
+  CATCHES,
+  FALLS,
+  fallMoves,
+  movingLog,
   SETTLE_FRAMES,
-  settlingLog,
+  STACKS,
+  START_STACK,
+  upperSlots,
+  type Stack,
   burnReach,
   COAL_ROW,
   ember,
@@ -12,11 +19,9 @@ import {
   HEIGHT,
   LOG_SIZES,
   logPixels,
-  MAX_LOGS,
   noise2,
   pileLogs,
   SLOTS,
-  START_LOGS,
   WIDTH,
   type Log,
   type Rgb,
@@ -310,13 +315,14 @@ function coalsUnder(log: Log): [number, number] {
   return [log.x0 - 2, log.x1 + 2];
 }
 
-function burningScene(logs: number, size: number, level: number): Scene {
-  const pile = pileLogs(logs, size);
+function burningScene(stack: Stack, size: number, level: number): Scene {
+  const pile = pileLogs(stack, size);
   return {
     logs: placed(
       pile,
       pile.map((_, i) => (i === 0 ? 1 : SIDE_BURN)),
       pile.map((_, i) => (i === 0 ? CHAR_BY_SIZE[size] : 0)),
+      [0, ...upperSlots(stack)],
     ),
     heat: LEVEL_HEAT[level],
     coals: coalsUnder(burningLog(size)),
@@ -328,14 +334,14 @@ function loopFrames(scene: Scene, seed: number): Rgb[][] {
   return looped(scene, seed).map((heat, f) => render(scene, heat, f));
 }
 
-function catching(logs: number, size: number, seed: number): Rgb[][] {
+function catching(stack: Stack, slot: number, size: number, seed: number): Rgb[][] {
   const frames = 24;
-  const base = burningScene(logs, size, 2);
+  const base = burningScene(stack, size, 2);
   const scene = (f: number): Scene => {
     const t = f / (frames - 1);
     return {
       ...base,
-      logs: base.logs.map((p, i) => (i === logs - 1 ? { ...p, burn: lerp(0, SIDE_BURN, t * 1.5), char: 0 } : p)),
+      logs: base.logs.map((p) => (p.seed === slot ? { ...p, burn: lerp(0, SIDE_BURN, t * 1.5), char: 0 } : p)),
       heat: {
         ...LEVEL_HEAT[3],
         emit: lerp(0.8, 1, Math.sin(Math.PI * t)),
@@ -346,23 +352,25 @@ function catching(logs: number, size: number, seed: number): Rgb[][] {
   return simulate(scene, frames, seed).map((heat, f) => render(scene(f), heat, f));
 }
 
-function settling(logs: number, level: number, seed: number): Rgb[][] {
+function settling(stack: Stack, slot: number, level: number, seed: number): Rgb[][] {
   const frames = SETTLE_FRAMES;
   const stub = coalsUnder(burningLog(1));
   const full = coalsUnder(SLOTS[0]);
+  const moves = fallMoves(stack, slot);
+  const still = upperSlots(stack).filter((s) => !moves.some((m) => m.from === s));
   const scene = (f: number): Scene => {
     const t = smooth(f / (frames - 1));
     const caught = Math.max(0, (t - LANDING) / (1 - LANDING));
     const at = (a: number, b: number) => Math.round(lerp(a, b, caught));
-    const falling = settlingLog(logs, f);
-    const resting = SLOTS.slice(1, logs - 1);
+    const [falling, ...slumping] = moves.map((m) => movingLog(m, f));
+    const resting = [...slumping, ...still.map((s) => SLOTS[s])];
     const landed = f >= frames - 3;
     return {
       logs: placed(
         [falling, ...resting],
         [lerp(SMOULDER, 1, caught), ...resting.map(() => SIDE_BURN)],
         [CHAR_BY_SIZE[LOG_SIZES], ...resting.map(() => 0)],
-        [logs - 1, ...resting.map((_, i) => i + 1)],
+        [slot, ...moves.slice(1).map((m) => m.to), ...still],
       ),
       heat: { ...LEVEL_HEAT[level], sparks: landed ? LEVEL_HEAT[level].sparks + 3 : LEVEL_HEAT[level].sparks },
       coals: [at(stub[0], full[0]), at(stub[1], full[1])],
@@ -374,7 +382,7 @@ function settling(logs: number, level: number, seed: number): Rgb[][] {
 
 function out(seed: number): Rgb[][] {
   const frames = 26;
-  const start = burningScene(1, 1, 0);
+  const start = burningScene("1", 1, 0);
   const scene = (f: number): Scene => {
     const t = f / 14;
     return {
@@ -411,12 +419,13 @@ function ash(): Rgb[][] {
 }
 
 function laid(): Rgb[] {
-  const pile = pileLogs(START_LOGS, LOG_SIZES);
+  const pile = pileLogs(START_STACK, LOG_SIZES);
   const scene: Scene = {
     logs: placed(
       pile,
       pile.map(() => 0),
       pile.map(() => 0),
+      [0, ...upperSlots(START_STACK)],
     ),
     heat: LEVEL_HEAT[0],
     coals: null,
@@ -427,25 +436,24 @@ function laid(): Rgb[] {
 export function sections(): Section[] {
   const list: Section[] = [];
   let seed = 1;
-  for (let logs = 1; logs <= MAX_LOGS; logs++) {
+  for (const stack of STACKS) {
     for (let size = 1; size <= LOG_SIZES; size++) {
       for (let level = 0; level < LEVELS; level++) {
         list.push({
-          name: fireSection(logs, size, level),
-          frames: loopFrames(burningScene(logs, size, level), seed++),
+          name: fireSection(stack, size, level),
+          frames: loopFrames(burningScene(stack, size, level), seed++),
         });
       }
     }
   }
-  for (let logs = 2; logs <= MAX_LOGS; logs++) {
+  for (const [stack, slot] of CATCHES) {
     for (let size = 1; size <= LOG_SIZES; size++) {
-      list.push({
-        name: catchSection(logs, size),
-        frames: catching(logs, size, seed++),
-      });
+      list.push({ name: catchSection(stack, slot, size), frames: catching(stack, slot, size, seed++) });
     }
+  }
+  for (const [stack, slot] of FALLS) {
     for (let level = 0; level < LEVELS; level++) {
-      list.push({ name: settleSection(logs, level), frames: settling(logs, level, seed++) });
+      list.push({ name: settleSection(stack, slot, level), frames: settling(stack, slot, level, seed++) });
     }
   }
   list.push({ name: "laid", frames: [laid()] });
