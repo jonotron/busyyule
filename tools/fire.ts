@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   burningLog,
-  stackedColumns,
+  burnReach,
   COAL_ROW,
   ember,
   isSeam,
@@ -133,14 +133,15 @@ class Fire {
     if (scene.coals) {
       for (let x = scene.coals[0]; x <= scene.coals[1]; x++) inject(x, COAL_ROW, scene.heat.coal);
     }
-    const stacked = stackedColumns(scene.logs.map((p) => p.log));
+    const reach = burnReach(scene.logs.map((p) => p.log));
     for (const [index, placed] of scene.logs.entries()) {
       if (placed.burn <= 0) continue;
       for (const p of logPixels(placed.log, placed.seed)) {
         if (p.row !== 0) continue;
-        if (index > 0 && stacked[p.x] < 2) continue;
+        const spread = index > 0 ? reach[p.x] : 1;
+        if (spread < 0.08) continue;
         const spot = hotSpot(p.x, this.t);
-        inject(p.x, p.y - 1, scene.heat.emit * placed.burn * (0.35 + 0.9 * spot * spot));
+        inject(p.x, p.y - 1, scene.heat.emit * placed.burn * spread * (0.35 + 0.9 * spot * spot));
       }
     }
     this.heat = next;
@@ -274,6 +275,7 @@ function render(scene: Scene, heat: Float32Array, frame: number): Rgb[] {
 }
 
 const BACK_DEPTH = 1.5;
+const SIDE_BURN = 0.75;
 const FLAME_OVER_LOGS = 0.56;
 const CHAR_BY_SIZE = [1, 0.9, 0.65, 0.4, 0.12];
 
@@ -295,7 +297,7 @@ function burningScene(logs: number, size: number, level: number): Scene {
   return {
     logs: placed(
       pile,
-      pile.map((_, i) => (i === 0 ? 1 : 0.4)),
+      pile.map((_, i) => (i === 0 ? 1 : SIDE_BURN)),
       pile.map((_, i) => (i === 0 ? CHAR_BY_SIZE[size] : 0)),
     ),
     heat: LEVEL_HEAT[level],
@@ -314,7 +316,7 @@ function catching(logs: number, size: number, seed: number): Rgb[][] {
     const t = f / (frames - 1);
     return {
       ...base,
-      logs: base.logs.map((p, i) => (i === logs - 1 ? { ...p, burn: lerp(0, 0.4, t * 1.5), char: 0 } : p)),
+      logs: base.logs.map((p, i) => (i === logs - 1 ? { ...p, burn: lerp(0, SIDE_BURN, t * 1.5), char: 0 } : p)),
       heat: {
         ...LEVEL_HEAT[3],
         emit: lerp(0.8, 1, Math.sin(Math.PI * t)),
@@ -325,8 +327,10 @@ function catching(logs: number, size: number, seed: number): Rgb[][] {
   return simulate(scene, frames, seed).map((heat, f) => render(scene(f), heat, f));
 }
 
-function settling(logs: number, seed: number): Rgb[][] {
+function settling(logs: number, level: number, seed: number): Rgb[][] {
   const frames = 10;
+  const stub = coalsUnder(burningLog(1));
+  const full = coalsUnder(SLOTS[0]);
   const scene = (f: number): Scene => {
     const t = smooth(f / (frames - 1));
     const from = SLOTS[logs - 1];
@@ -341,15 +345,16 @@ function settling(logs: number, seed: number): Rgb[][] {
       depth: to.depth,
     };
     const resting = SLOTS.slice(1, logs - 1);
+    const landed = f >= frames - 3;
     return {
       logs: placed(
         [falling, ...resting],
-        [0.8, ...resting.map(() => 0.4)],
+        [lerp(SIDE_BURN, 1, t), ...resting.map(() => SIDE_BURN)],
         [CHAR_BY_SIZE[LOG_SIZES], ...resting.map(() => 0)],
         [logs - 1, ...resting.map((_, i) => i + 1)],
       ),
-      heat: { ...LEVEL_HEAT[2], sparks: 6 },
-      coals: coalsUnder(SLOTS[0]),
+      heat: { ...LEVEL_HEAT[level], sparks: landed ? LEVEL_HEAT[level].sparks + 3 : LEVEL_HEAT[level].sparks },
+      coals: [at(stub[0], full[0]), at(stub[1], full[1])],
     };
   };
   return simulate(scene, frames, seed).map((heat, f) => render(scene(f), heat, f));
@@ -427,7 +432,9 @@ export function sections(): Section[] {
         frames: catching(logs, size, seed++),
       });
     }
-    list.push({ name: settleSection(logs), frames: settling(logs, seed++) });
+    for (let level = 0; level < LEVELS; level++) {
+      list.push({ name: settleSection(logs, level), frames: settling(logs, level, seed++) });
+    }
   }
   list.push({ name: "laid", frames: [laid()] });
   list.push({ name: "out", frames: out(seed++) });

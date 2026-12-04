@@ -235,7 +235,9 @@ function main(): void {
       const from = logs;
       added = [added[logs - 1], ...added.slice(1, logs - 1)];
       logs -= 1;
-      screen.draw([fire(settleSection(from), false), ...emberElements(levelFor(heat), true)], { seal: true });
+      screen.draw([fire(settleSection(from, levelFor(heat)), false), ...emberElements(levelFor(heat), true)], {
+        seal: true,
+      });
       shown = "";
     }
     showFire(true);

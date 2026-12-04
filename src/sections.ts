@@ -8,6 +8,6 @@ export function catchSection(logs: number, size: number) {
   return `catch-${logs}-${size}`;
 }
 
-export function settleSection(logs: number) {
-  return `settle-${logs}`;
+export function settleSection(logs: number, level: number) {
+  return `settle-${logs}-${level}`;
 }

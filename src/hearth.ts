@@ -54,6 +54,16 @@ export function stackedColumns(logs: Log[]) {
   return count;
 }
 
+const REACH = 20;
+
+export function burnReach(logs: Log[]) {
+  const stacked = stackedColumns(logs);
+  const distance: number[] = stacked.map((n) => (n >= 2 ? 0 : WIDTH));
+  for (let x = 1; x < WIDTH; x++) distance[x] = Math.min(distance[x], distance[x - 1] + 1);
+  for (let x = WIDTH - 2; x >= 0; x--) distance[x] = Math.min(distance[x], distance[x + 1] + 1);
+  return distance.map((d) => Math.exp(-d / REACH));
+}
+
 export function logTop(log: Log, x: number) {
   const span = log.x1 - log.x0;
   return log.yLeft + Math.round(((x - log.x0) * (log.yRight - log.yLeft)) / (span || 1));
